@@ -54,15 +54,33 @@ def now():
     return datetime.datetime.now(tz=datetime.timezone.utc).timestamp()
 
 
+LEGACY_VIDEO_PREFIXES = {
+    "!": {"gif", "gifhelp", "gifstatus", "ping", "status"},
+    "?": {"get", "dl", "download", "vid", "info", "i", "details", "stats", "status",
+          "help", "commands", "cmds", "cleanup"},
+}
+
+
+def legacy_video_prefix(message):
+    content = message.content
+    if getattr(config, "video_legacy_prefixes", False) and content:
+        prefix = content[0]
+        parts = content[1:].split(maxsplit=1)
+        if parts and parts[0].casefold() in LEGACY_VIDEO_PREFIXES.get(prefix, ()):
+            return prefix
+    return None
+
+
 async def prefix_function(dbot: typing.Union[commands.Bot, commands.AutoShardedBot], message: discord.Message,
                           no_mnts=False):
+    legacy = legacy_video_prefix(message) if not no_mnts else None
     mentions = [f'<@{dbot.user.id}> ', f'<@!{dbot.user.id}> ', f'<@{dbot.user.id}>', f'<@!{dbot.user.id}>']
     if not message.guild:
         if no_mnts:
             return config.default_command_prefix
         else:
             # mentions or default or nothing for DMs only
-            return mentions + [config.default_command_prefix, ""]
+            return mentions + ([legacy] if legacy else []) + [config.default_command_prefix, ""]
     async with database.db.execute("SELECT prefix from guild_prefixes WHERE guild=?", (message.guild.id,)) as cur:
         pfx = await cur.fetchone()
         if pfx:
@@ -72,4 +90,4 @@ async def prefix_function(dbot: typing.Union[commands.Bot, commands.AutoShardedB
         if no_mnts:
             return pfx
         else:
-            return mentions + [pfx]
+            return mentions + ([legacy] if legacy and legacy != pfx else []) + [pfx]

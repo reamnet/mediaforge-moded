@@ -7,7 +7,10 @@ from pathlib import Path
 import discord
 
 import config
+from core.clogs import logger
+from core.video_preview import prepare_preview
 from processing.ffmpeg.ensuresize import assurefilesize
+from processing.run_command import CMDError
 
 
 def discord_limit(ctx):
@@ -24,8 +27,26 @@ async def prepare_media(ctx, file, original=None):
                                 allow_oversize=getattr(ctx.bot, "media_host", None) is not None)
 
 
-async def send_media(ctx, file, *, content="", message=None, filename=None, spoiler=False):
+async def publish_media(ctx, host, file, filename, spoiler, video_preview):
+    preview = None
+    if video_preview and not spoiler:
+        try:
+            preview = await prepare_preview(file)
+        except (CMDError, OSError, ValueError, IndexError):
+            logger.warning("Could not generate a hosted video preview. Sharing the download link.", exc_info=True)
+    url = await host.publish(file, filename, spoiler, author=ctx.author, guild=ctx.guild, channel=ctx.channel,
+                             command=ctx.command.qualified_name if ctx.command else None,
+                             preview=preview, video=video_preview)
+    return url, preview is not None
+
+
+async def send_media(ctx, file, *, content="", message=None, filename=None, spoiler=False,
+                     video_preview=False, host_on_missing_permission=False):
     host = getattr(ctx.bot, "media_host", None)
+    spoiler = spoiler or (filename or Path(file).name).startswith("SPOILER_")
+    published = None
+    if host and video_preview and getattr(config, "download_keep_attachments", False):
+        published = await publish_media(ctx, host, file, filename, spoiler, video_preview)
     if not (host and os.path.getsize(file) > discord_limit(ctx)):
         try:
             with closing(discord.File(file, filename=filename, spoiler=spoiler)) as attachment:
@@ -33,16 +54,16 @@ async def send_media(ctx, file, *, content="", message=None, filename=None, spoi
                     return await message.edit(content=content, attachments=[attachment])
                 return await ctx.reply(content, file=attachment)
         except discord.HTTPException as exc:
-            # Discord can enforce a smaller limit than the one available in the context.
-            if not host or (exc.status != 413 and exc.code != 40005):
+            size_error = exc.status == 413 or exc.code == 40005
+            permission_error = host_on_missing_permission and exc.status == 403 and exc.code == 50013
+            if not host or not (size_error or permission_error):
                 raise
 
-    url = await host.publish(file, filename, spoiler, author=ctx.author, guild=ctx.guild, channel=ctx.channel,
-                             command=ctx.command.qualified_name if ctx.command else None)
-    link = f"<{url}>"
-    if spoiler or (filename or Path(file).name).startswith("SPOILER_"):
+    url, has_preview = published or await publish_media(ctx, host, file, filename, spoiler, video_preview)
+    link = url if has_preview else f"<{url}>"
+    if spoiler:
         link = f"||{link}||"
-    hosted = f"Download oversized media {link}"
+    hosted = f"Watch or download: {link}" if has_preview else f"Download hosted media {link}"
     if content and len(content) + len(hosted) < 2000:
         hosted = f"{content}\n{hosted}"
     if message is not None:

@@ -106,11 +106,8 @@ async def video_download_source(ctx: commands.Context) -> str | None:
         reference = None
 
     def source_from(message):
-        for attachment in message.attachments:
-            mime = attachment.content_type or ""
-            if mime.startswith("video/") or attachment.filename.lower().endswith(
-                    (".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v")):
-                return attachment.url
+        if attachment := video_attachment(message):
+            return attachment.url
         match = re.search(r"https?://[^\s<>]+", message.content, re.IGNORECASE)
         if match:
             url = match.group().rstrip(".,!?")
@@ -131,3 +128,12 @@ async def video_download_source(ctx: commands.Context) -> str | None:
     except discord.HTTPException:
         return None
     return source_from(previous) if previous is not None else None
+
+
+def video_attachment(message: discord.Message) -> discord.Attachment | None:
+    for attachment in message.attachments:
+        mime = attachment.content_type or ""
+        if mime.startswith("video/") or attachment.filename.lower().endswith(
+                (".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v", ".mpeg", ".ts", ".3gp", ".wmv", ".flv")):
+            return attachment
+    return None

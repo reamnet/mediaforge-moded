@@ -35,7 +35,7 @@ class ErrorHandlerCog(commands.Cog):
             if ctx.interaction:
                 if ctx.interaction.response.is_done():
                     return await ctx.interaction.edit_original_response(content=msg,
-                                                                        attachments=[file] if file else None,
+                                                                        attachments=[file] if file else [],
                                                                         embed=embed)
                 else:
                     return await ctx.reply(msg, file=file, embed=embed)
@@ -59,6 +59,10 @@ class ErrorHandlerCog(commands.Cog):
                         f"in {ch} failed due to {message}.")
             await reply(message)
 
+        cause = commanderror
+        while isinstance(cause, (commands.CommandInvokeError, commands.HybridCommandError,
+                                 discord.app_commands.CommandInvokeError)):
+            cause = cause.original
         errorstring = str(commanderror)
         if isinstance(commanderror, discord.Forbidden):
             await dmauthor(f"{config.emojis['x']} I don't have permissions to send messages in that channel.")
@@ -125,9 +129,8 @@ class ErrorHandlerCog(commands.Cog):
         elif isinstance(commanderror, discord.ext.commands.errors.CheckFailure):
             err = f"{config.emojis['x']} {errorstring}"
             await logandreply(err)
-        elif isinstance(commanderror, discord.ext.commands.errors.CommandInvokeError) and \
-                isinstance(commanderror.original, processing.common.NonBugError):
-            await logandreply(f"{config.emojis['2exclamation']} {str(commanderror.original)[:1000]}")
+        elif isinstance(cause, processing.common.NonBugError):
+            await logandreply(f"{config.emojis['2exclamation']} {str(cause)[:1000]}")
         else:
             if isinstance(commanderror, discord.ext.commands.errors.CommandInvokeError) or \
                     isinstance(commanderror, discord.ext.commands.HybridCommandError):

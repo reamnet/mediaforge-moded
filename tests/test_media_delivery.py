@@ -22,10 +22,12 @@ config = importlib.util.module_from_spec(spec)
 sys.modules["config"] = config
 spec.loader.exec_module(config)
 
+from commands.conversion import Conversion
 from core.delivery import prepare_media, send_media
 from core.media_host import MediaHost
 from processing.common import NonBugError
 from processing.mediatype import VIDEO
+from utils.public_video import PublicResolver, public_http_url
 
 
 class MediaDeliveryTests(unittest.IsolatedAsyncioTestCase):
@@ -131,6 +133,60 @@ class MediaDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.ctx.reply.assert_not_awaited()
         self.assertEqual(list(self.host.directory.iterdir()), [])
 
+    async def test_watch_page_and_ranges_survive_archival_and_restart(self):
+        archive = self.root / "archive"
+        archive.mkdir()
+        self.host.archive_directory = archive
+        self.host.hot_bytes = 0
+        poster = self.root / "poster.jpg"
+        poster.write_bytes(b"poster")
+        with patch("config.file_upload_limit", 1), patch(
+                "core.delivery.prepare_preview", AsyncMock(return_value=(poster, 640, 360))):
+            await send_media(self.ctx, self.source, filename="Video & title.mp4", video_preview=True)
+        link = self.ctx.reply.call_args.args[0].split()[-1]
+        watch = self.download_url(link)
+        token = urlsplit(link).path.split("/")[2]
+        async with self.client.get(watch) as result:
+            self.assertEqual(result.status, 200)
+            self.assertIn("Video &amp; title.mp4", await result.text())
+
+        self.host.readers[token] += 1
+        await self.host.archive_media()
+        self.assertTrue((self.host.directory / f"{token}.download").exists())
+        self.assertEqual(await self.host.cleanup_videos(), 0)
+        del self.host.readers[token]
+
+        await self.host.archive_media()
+        self.assertEqual(await self.host.storage_usage(), (0, len(self.payload)))
+        await self.host.close()
+        await self.host.start()
+
+        async with self.client.get(watch.replace("watch", "play.mp4"), headers={"Range": "bytes=0-4"}) as result:
+            self.assertEqual(result.status, 206)
+            self.assertEqual(result.content_type, "video/mp4")
+            self.assertEqual(await result.read(), b"media")
+        async with self.client.get(watch.replace("watch", "poster.jpg")) as result:
+            self.assertEqual(result.status, 200)
+            self.assertEqual(await result.read(), b"poster")
+        async with self.client.get(watch.replace("watch", "download.mp4")) as result:
+            self.assertEqual(result.status, 200)
+            self.assertIn("Video%20%26%20title.mp4", result.headers["Content-Disposition"])
+            self.assertEqual(await result.read(), self.payload)
+
+        await self.host.close()  # Drain any active FileResponse before administrator cleanup.
+        await self.host.start()
+        self.assertEqual(await self.host.cleanup_videos(), 1)
+        self.assertEqual(await self.host.storage_usage(), (0, 0))
+        self.assertIn(token, self.host.audit_log.read_text())
+        async with self.client.get(watch) as result:
+            self.assertEqual(result.status, 404)
+
+    async def test_gif_falls_back_when_attachment_permission_is_missing(self):
+        response = SimpleNamespace(status=403, reason="Forbidden")
+        self.ctx.reply.side_effect = [discord.Forbidden(response, {"code": 50013}), None]
+        await send_media(self.ctx, self.source, host_on_missing_permission=True)
+        self.assertIn("https://media.example.com/media/", self.ctx.reply.call_args.args[0])
+
     async def test_unrelated_discord_failure_is_not_retried(self):
         http = SimpleNamespace(status=403, reason="Forbidden")
         self.ctx.reply.side_effect = discord.Forbidden(http, "Denied")
@@ -150,3 +206,40 @@ class MediaDeliveryTests(unittest.IsolatedAsyncioTestCase):
         with patch("processing.ffmpeg.ensuresize.twopasscapvideo", new_callable=AsyncMock) as downsize:
             await prepare_media(self.ctx, media)
             downsize.assert_awaited_once_with(media, 5)
+
+
+class VideoCommandTests(unittest.IsolatedAsyncioTestCase):
+    async def test_legacy_gif_accepts_options_in_any_order(self):
+        ctx = SimpleNamespace(message=SimpleNamespace(attachments=[]))
+        cog = Conversion(None)
+        cog.convert_gif = AsyncMock()
+        await cog.gif.callback(cog, ctx, options="duration=6 https://example.com/clip.mp4 high start=12")
+        cog.convert_gif.assert_awaited_once_with(ctx, None, quality="high",
+                                                url="https://example.com/clip.mp4", start=12, duration=6)
+
+    async def test_context_menu_checks_and_credits_the_invoker(self):
+        target_author = SimpleNamespace(id=123)
+        invoker = SimpleNamespace(id=999)
+        attachment = SimpleNamespace(content_type="video/mp4", filename="clip.mp4")
+        target = SimpleNamespace(author=target_author, attachments=[attachment])
+        ctx = SimpleNamespace(message=target, author=target_author)
+        bot = SimpleNamespace(get_context=AsyncMock(return_value=ctx), can_run=AsyncMock(return_value=True))
+        cog = Conversion(bot)
+        cog.convert_gif = AsyncMock()
+        await cog.convert_message_to_gif(SimpleNamespace(user=invoker), target)
+        bot.can_run.assert_awaited_once_with(ctx)
+        cog.convert_gif.assert_awaited_once_with(ctx, attachment, "medium", 0, None, None)
+        self.assertIs(ctx.author, invoker)
+        self.assertIs(ctx.message.author, invoker)
+        self.assertIs(target.author, target_author)
+
+    async def test_direct_video_accepts_public_only_inputs(self):
+        for url in ("http://127.0.0.1/video", "http://127.1/video", "http://[::1]/video",
+                    "file:///video.mp4", "https://example.com:1234/video"):
+            with self.subTest(url=url), self.assertRaises(NonBugError):
+                public_http_url(url)
+        self.assertEqual(public_http_url("https://example.com/test").host, "example.com")
+        dns_answer = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.10", 80))]
+        with patch("asyncio.BaseEventLoop.getaddrinfo", AsyncMock(return_value=dns_answer)), \
+                self.assertRaises(NonBugError):
+            await PublicResolver().resolve("example.com", 80)

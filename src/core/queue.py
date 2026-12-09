@@ -18,12 +18,12 @@ async def enqueue(task: typing.Coroutine):
     queued += 1
     # only allows a certain amount of tasks inside the context at once
     # quick tests show that its roughly FIFO but there are libraries if needed
-    async with sem:
-        try:
-            res = await task
-        except Exception as e:
-            queued -= 1
-            raise e
-        else:
-            queued -= 1
-            return res
+    started = False
+    try:
+        async with sem:
+            started = True
+            return await task
+    finally:
+        queued -= 1
+        if not started:
+            task.close()

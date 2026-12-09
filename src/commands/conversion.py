@@ -1,11 +1,17 @@
 import asyncio
+import shlex
 import typing
+from collections import OrderedDict
+from contextlib import asynccontextmanager, suppress
+from copy import copy
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 import aiohttp
 import discord
 import emojis
 import regex as re
-import yt_dlp as youtube_dl
+from discord import app_commands
 from discord.ext import commands
 
 import config
@@ -16,11 +22,13 @@ import utils.web
 from core import queue
 from core.delivery import prepare_media, send_media
 from core.process import process
-from processing.common import NonBugError, run_parallel
+from processing.common import NonBugError
 from processing.mediatype import VIDEO, AUDIO, IMAGE, GIF
-from processing.other import ytdownload
+from processing.ytdlp import VideoDownloader
 from utils import scandiscord
+from utils.common import prefix_function
 from utils.dpy import UnicodeEmojisConverter
+from utils.public_video import PublicResolver, public_http_url
 from utils.tempfiles import reserve_tempfile, GifvUrl
 
 
@@ -31,6 +39,97 @@ class Conversion(commands.Cog, name="Conversion"):
 
     def __init__(self, bot):
         self.bot = bot
+        self.downloader = VideoDownloader()
+        self.update_task = None
+        self.video_workers = asyncio.Semaphore(max(1, getattr(config, "video_workers", 2)))
+        self.gif_diagnostics = OrderedDict()
+        self.gif_context_menu = app_commands.ContextMenu(name="Convert to GIF", callback=self.convert_message_to_gif)
+
+    async def cog_load(self):
+        self.bot.tree.add_command(self.gif_context_menu)
+        if self.downloader.directory is not None:
+            self.update_task = asyncio.create_task(self.downloader.maintain())
+
+    async def cog_unload(self):
+        self.bot.tree.remove_command(self.gif_context_menu.name, type=discord.AppCommandType.message)
+        if self.update_task is not None:
+            self.update_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self.update_task
+
+    @asynccontextmanager
+    async def video_slot(self, ctx):
+        guild_ids = getattr(config, "video_allowed_guild_ids", ())
+        if guild_ids and (not ctx.guild or ctx.guild.id not in guild_ids):
+            raise commands.CheckFailure("Video commands are disabled in this server.")
+        if self.video_workers.locked():
+            raise NonBugError("The video workers are busy. Try again when another job finishes.")
+        try:
+            async with self.video_workers, asyncio.timeout(getattr(config, "video_job_timeout", 300)):
+                yield
+        except TimeoutError:
+            raise NonBugError("The video job timed out. Try a shorter clip or smaller file.") from None
+
+    def diagnostics(self, channel_id):
+        values = self.gif_diagnostics.setdefault(channel_id, [0, 0, 0])
+        self.gif_diagnostics.move_to_end(channel_id)
+        if len(self.gif_diagnostics) > 1024:
+            self.gif_diagnostics.popitem(last=False)
+        return values
+
+    @commands.Cog.listener()
+    async def on_message(self, message):
+        if not message.author.bot and not message.webhook_id:
+            values = self.diagnostics(message.channel.id)
+            values[0] += 1
+            values[1] += bool(message.content)
+
+    @commands.Cog.listener()
+    async def on_command(self, ctx):
+        if not ctx.interaction and ctx.command.name in {"gif", "togif", "gifurl", "gifhelp"}:
+            self.diagnostics(ctx.channel.id)[2] += 1
+
+    async def convert_message_to_gif(self, interaction: discord.Interaction, message: discord.Message):
+        await self.convert_interaction_gif(interaction, scandiscord.video_attachment(message), require_attachment=True)
+
+    @app_commands.command(name="gif", description="Convert an attached video or direct video URL to a GIF.")
+    @app_commands.describe(start="Start time in seconds", duration="Clip length in seconds")
+    async def slash_gif(self, interaction: discord.Interaction, video: discord.Attachment | None = None,
+                        url: str | None = None,
+                        quality: typing.Literal["low", "medium", "high", "original"] = "medium",
+                        start: app_commands.Range[float, 0] = 0,
+                        duration: app_commands.Range[float, 0] | None = None):
+        await self.convert_interaction_gif(interaction, video, quality=quality, start=start, duration=duration, url=url)
+
+    async def convert_interaction_gif(self, interaction, video, *, require_attachment=False,
+                                      quality="medium", start=0, duration=None, url=None):
+        ctx = await self.bot.get_context(interaction)
+        if ctx.message.author.id != interaction.user.id:
+            ctx.message = copy(ctx.message)
+            ctx.message.author = interaction.user
+            ctx.author = interaction.user
+        try:
+            if not await self.bot.can_run(ctx):
+                raise commands.CheckFailure("You cannot run this command here.")
+            if require_attachment and video is None:
+                raise NonBugError("This message has no video attachment.")
+            await self.convert_gif(ctx, video, quality, start, duration, url)
+        except commands.CommandError as exc:
+            self.bot.dispatch("command_error", ctx, exc)
+        except Exception as exc:
+            self.bot.dispatch("command_error", ctx, commands.CommandInvokeError(exc))
+
+    async def convert_gif(self, ctx, video=None, quality=None, start=0, duration=None, url=None):
+        if video is not None and url:
+            raise NonBugError("Choose either a video attachment or a direct URL.")
+        async with self.video_slot(ctx):
+            if quality is None and not start and duration is None:
+                await process(ctx, processing.ffmpeg.conversion.videotogif, [[VIDEO]], slashfiles=video,
+                              public_video_url=url, host_on_missing_permission=True, report_clip=True)
+                return
+            await process(ctx, processing.ffmpeg.conversion.video_clip_to_gif, [[VIDEO]],
+                          quality or "medium", start, duration, slashfiles=video, resize=False,
+                          public_video_url=url, host_on_missing_permission=True, report_clip=True)
 
     @commands.hybrid_command(aliases=["filename", "name", "setname"])
     async def rename(self, ctx, filename: str, media: discord.Attachment | None = None):
@@ -98,38 +197,68 @@ class Conversion(commands.Cog, name="Conversion"):
         videourl = videourl.strip().strip("<>") if videourl else await scandiscord.video_download_source(ctx)
         if not videourl:
             raise NonBugError("Paste a video URL, attach a video, or reply to a message containing one.")
+        async with self.video_slot(ctx):
+            await self.deliver_video(ctx, videourl, videoformat)
+
+    @staticmethod
+    async def check_video_source(source):
+        if "://" in source:
+            url = public_http_url(source)
+            try:
+                async with asyncio.timeout(15):
+                    await PublicResolver().resolve(url.raw_host, url.port)
+            except (OSError, TimeoutError):
+                raise NonBugError("The video host could not be reached.") from None
+
+    async def deliver_video(self, ctx, videourl, videoformat):
         msg = await ctx.reply(f"{config.emojis['working']} Downloading from site...", mention_author=False)
 
         async def download():
-            result = await run_parallel(ytdownload, videourl, videoformat)
-            if result is None:
-                raise NonBugError("No available downloads found within the configured download limit.")
+            await self.check_video_source(videourl)
+            result, title = await self.downloader.download(videourl, videoformat)
             if videoformat == "video" and (codec := await processing.ffmpeg.ffprobe.get_vcodec(result)):
                 result = await processing.ffmpeg.conversion.discord_mp4(result, codec)
-            return await prepare_media(ctx, result)
+            return await prepare_media(ctx, result), title
 
         try:
             async with utils.tempfiles.TempFileSession():
-                result = await queue.enqueue(download())
+                result, title = await queue.enqueue(download())
                 await msg.edit(content=f"{config.emojis['working']} Preparing delivery...")
-                if ctx.interaction:
-                    await send_media(ctx, result, message=msg)
-                else:
-                    await send_media(ctx, result)
-        except youtube_dl.DownloadError as exc:
-            raise NonBugError(str(exc)) from exc
+                filename = "".join(char if char.isalnum() or char in " .-_" else "_" for char in title).strip(". ")
+                source_path = urlsplit(videourl).path if "://" in videourl else ""
+                spoiler = unquote(source_path).rsplit("/", 1)[-1].startswith("SPOILER_")
+                await send_media(ctx, result, message=msg if ctx.interaction else None,
+                                 filename=(filename or "video") + Path(result).suffix, spoiler=spoiler,
+                                 video_preview=videoformat == "video" and result.endswith(".mp4"))
         finally:
             if not ctx.interaction:
-                try:
+                with suppress(discord.HTTPException):
                     await msg.delete()
-                except discord.HTTPException:
-                    pass
 
-    @commands.hybrid_command(aliases=["gif", "videotogif"])
+    @commands.hybrid_command(aliases=["downloadinfo"])
+    async def videoinfo(self, ctx, url: str | None = None):
+        """Shows source video metadata without downloading the media."""
+        source = (url.strip().strip("<>") if url else await scandiscord.video_download_source(ctx))
+        if not source:
+            raise NonBugError("Paste a video URL or reply to a message containing one.")
+        async with self.video_slot(ctx):
+            if ctx.interaction:
+                await ctx.defer()
+            await self.check_video_source(source)
+            data = await queue.enqueue(self.downloader.info(source))
+        embed = discord.Embed(title=str(data.get("title") or "Video")[:256], color=discord.Color.blue())
+        embed.add_field(name="Uploader", value=str(data.get("uploader") or data.get("channel") or "Unknown")[:1024])
+        embed.add_field(name="Site", value=str(data.get("extractor") or "Unknown")[:1024])
+        duration = data.get("duration")
+        embed.add_field(name="Duration", value=f"{int(duration)} seconds" if duration else "Unknown")
+        await ctx.reply(embed=embed)
+
+    @commands.hybrid_command(aliases=["videotogif"])
     async def togif(self, ctx, video: discord.Attachment | None = None,
                     quality: typing.Literal["low", "medium", "high", "original"] | None = None,
                     start: commands.Range[float, 0, None] = 0,
-                    duration: commands.Range[float, 0, None] | None = None):
+                    duration: commands.Range[float, 0, None] | None = None,
+                    url: str | None = None):
         """
         Converts a video to a GIF with optional quality and trimming.
 
@@ -138,12 +267,93 @@ class Conversion(commands.Cog, name="Conversion"):
         :param quality: GIF quality preset. Omit to use MediaForge's standard conversion.
         :param start: Start time in seconds.
         :param duration: Clip length in seconds.
+        :param url: Public direct link to a video file.
         """
-        if quality is None and not start and duration is None:
-            await process(ctx, processing.ffmpeg.conversion.videotogif, [[VIDEO]], slashfiles=video)
+        await self.convert_gif(ctx, video, quality or ("medium" if url else None), start, duration, url)
+
+    @commands.command()
+    async def gif(self, ctx, *, options: str = ""):
+        """Converts a video with optional quality, URL, start, and duration."""
+        if options.strip().casefold() == "help":
+            await ctx.invoke(self.gifhelp)
             return
-        await process(ctx, processing.ffmpeg.conversion.video_clip_to_gif, [[VIDEO]],
-                      quality or "medium", start, duration, slashfiles=video, resize=False)
+        presets = {"low", "medium", "high", "original"}
+        parsed = {}
+        try:
+            for token in shlex.split(options):
+                key, equals, value = token.partition("=")
+                if not equals or key.casefold() not in {"quality", "start", "duration"}:
+                    value = token.strip("<>")
+                    if value.casefold() in presets:
+                        key = "quality"
+                    elif value.startswith(("http://", "https://")):
+                        key = "url"
+                    else:
+                        key = "duration" if "start" in parsed else "start"
+                key = key.casefold()
+                if key in parsed:
+                    raise ValueError
+                if key == "quality":
+                    value = value.casefold()
+                    if value not in presets:
+                        raise ValueError
+                elif key in {"start", "duration"}:
+                    value = float(value)
+                parsed[key] = value
+        except ValueError:
+            raise commands.BadArgument("Use gif [quality] [URL] [start=seconds] [duration=seconds].") from None
+        video = scandiscord.video_attachment(ctx.message)
+        if "url" in parsed or (getattr(config, "video_legacy_prefixes", False) and ctx.prefix == "!"):
+            parsed.setdefault("quality", "medium")
+        await self.convert_gif(ctx, video, **parsed)
+
+    @commands.hybrid_command()
+    async def gifurl(self, ctx, url: str, quality: typing.Literal["low", "medium", "high", "original"] = "medium",
+                     start: commands.Range[float, 0, None] = 0,
+                     duration: commands.Range[float, 0, None] | None = None):
+        """Converts a public direct video link to a GIF."""
+        await self.convert_gif(ctx, quality=quality, start=start, duration=duration, url=url)
+
+    @commands.hybrid_command()
+    async def gifhelp(self, ctx):
+        """Shows examples for attachment and direct URL GIF commands."""
+        prefix = await prefix_function(self.bot, ctx.message, True)
+        await ctx.reply(f"Use {prefix}gif high 12 6 with a video attachment or in a reply. "
+                        f"Use {prefix}gifurl <URL> high 12 6 for a direct video link. "
+                        "Slash users can use /gif or /togif. Right-click a video message and choose Apps → Convert to GIF.")
+
+    @commands.hybrid_command()
+    async def gifstatus(self, ctx):
+        """Reports the current channel configuration and GIF command availability."""
+        prefix = await prefix_function(self.bot, ctx.message, True)
+        permissions = ctx.channel.permissions_for(ctx.me) if ctx.guild else discord.Permissions.all()
+        can_send = permissions.send_messages_in_threads if isinstance(ctx.channel, discord.Thread) else permissions.send_messages
+        events, text_events, recognized = self.gif_diagnostics.get(ctx.channel.id, (0, 0, 0))
+        guild_ids = getattr(config, "video_allowed_guild_ids", ())
+        allowed = not guild_ids or (ctx.guild is not None and ctx.guild.id in guild_ids)
+        await ctx.send(f"Prefix: {prefix}\nMessage Content intent: {self.bot.intents.message_content}\n"
+                       f"Read history: {permissions.read_message_history}\nSend messages: {can_send}\n"
+                       f"Attach files: {permissions.attach_files}\n"
+                       f"Hosted fallback: {self.bot.media_host is not None}\n"
+                       f"Video commands allowed here: {allowed}\n"
+                       f"Channel messages: {events} ({text_events} with text)\n"
+                       f"Recognized prefix GIF commands: {recognized}", ephemeral=True)
+
+    @commands.hybrid_command()
+    async def cleanup(self, ctx, confirmation: str = ""):
+        """Removes hosted downloads when a configured storage administrator confirms."""
+        if ctx.author.id not in getattr(config, "media_host_admin_ids", ()):
+            raise commands.CheckFailure("Only a configured storage administrator can clean up hosted videos.")
+        host = self.bot.media_host
+        if host is None:
+            raise NonBugError("Media hosting is disabled.")
+        if confirmation.casefold() != "yes":
+            await ctx.reply("Run cleanup yes to remove hosted downloader videos and break their links.")
+            return
+        if ctx.interaction:
+            await ctx.defer(ephemeral=True)
+        count = await host.cleanup_videos()
+        await ctx.reply(f"Removed {count} hosted video(s). Active transfers were kept.", ephemeral=True)
 
     # discord fucks apng uploads, not much i can do about that
     # @commands.hybrid_command(aliases=["apng", "videotoapng", "giftoapng"])

@@ -1,4 +1,5 @@
 import difflib
+import socket
 import io
 import time
 import typing
@@ -33,6 +34,7 @@ class Other(commands.Cog, name="Other"):
 
     def __init__(self, bot):
         self.bot: commands.Bot = bot
+        self.started_at = time.monotonic()
 
     @commands.cooldown(60, config.cooldown, commands.BucketType.guild)
     @commands.guild_only()
@@ -139,7 +141,7 @@ class Other(commands.Cog, name="Other"):
         await process(ctx, utils.discordmisc.set_icon, [[IMAGE, GIF]], ctx.guild, expectimage=False,
                       resize=False, slashfiles=media)
 
-    @commands.hybrid_command(aliases=["statistics"])
+    @commands.hybrid_command(aliases=["statistics", "status"])
     async def stats(self, ctx):
         """
         Displays some stats about what the bot is currently doing.
@@ -153,9 +155,16 @@ class Other(commands.Cog, name="Other"):
             embed.add_field(name="Queued Commands", value=f"{max(0, core.queue.queued - core.queue.workers)}")
         else:
             embed.add_field(name="Running Commands", value=f"{core.queue.queued}")
-            embed.add_field(name="Number of tasks this instance can run at once", value=f"{core.queue.workers}")
+            embed.add_field(name="Number of tasks this instance can run at once", value="Unlimited")
         if isinstance(self.bot, discord.AutoShardedClient):
             embed.add_field(name="Total Bot Shards", value=f"{len(self.bot.shards)}")
+        embed.add_field(name="Uptime", value=f"{int(time.monotonic() - self.started_at):,} seconds")
+        embed.add_field(name="Host", value=getattr(config, "bot_host_name", None) or socket.gethostname())
+        embed.add_field(name="Connected servers", value=str(len(self.bot.guilds)))
+        if host := getattr(self.bot, "media_host", None):
+            recent, archived = await host.storage_usage()
+            embed.add_field(name="Hosted storage", value=f"{recent / 1024**3:.2f} GiB hot, "
+                                                         f"{archived / 1024**3:.2f} GiB archived")
         await ctx.reply(embed=embed)
 
     @commands.hybrid_command(aliases=["shard", "shardstats", "shardinfo"])

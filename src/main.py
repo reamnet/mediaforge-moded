@@ -150,6 +150,15 @@ class MyBot(commands.AutoShardedBot):
         super().__init__(*args, **kwargs)
         self.media_host = MediaHost.from_config(tempfiles.temp_dir)
 
+    async def get_context(self, origin, *, cls=commands.Context):
+        ctx = await super().get_context(origin, cls=cls)
+        if isinstance(origin, discord.Message) and legacy_video_prefix(origin) == "?":
+            aliases = {"info": "videoinfo", "i": "videoinfo", "details": "videoinfo",
+                       "commands": "help", "cmds": "help"}
+            if target := aliases.get((ctx.invoked_with or "").casefold()):
+                ctx.command = self.get_command(target)
+        return ctx
+
     async def close(self):
         try:
             await super().close()

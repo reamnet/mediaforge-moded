@@ -236,9 +236,28 @@ Run the local delivery tests with `uv run --locked python -m unittest discover -
 
 ## Consolidating the standalone Discord bots
 
-- Use `/togif` with a video attachment and optional `quality` (`low`, `medium`, `high`, or `original`), `start`, and `duration`. Times are in seconds. Prefix examples include `$gif high 12 6` when attached to or replying to a video. Omitting all options keeps the existing conversion. Explicit presets bypass the usual resolution resize, while MediaForge's existing input frame and FPS limits still apply before conversion.
-- Use `/videodl`, `$download`, or `$get` with a video URL. Without a URL, the command uses media from the invoking message, the same-channel reply, or the immediately preceding message if there is no reply. Looking up other messages requires Read Message History. Video output is prepared as H.264/AAC MP4 for playback. The existing audio option is still available.
-- New oversized results use MediaForge's existing `/media/` route and permanent private upload audit. MediaForge's configured input and result caps still apply. Use the bot owner's `$sync` command after updating to register the new slash options. Prefix examples assume the default `$` prefix.
+Run MediaForge with one Discord application and its `bot_token`. Use the bot owner's `$sync` command after updating to register the new slash options and message action. You can opt into the old `!gif` and `?get` command families by setting `video_legacy_prefixes = True`. Those prefixes apply only to the compatibility commands. The default MediaForge prefix remains `$`.
+
+| Feature | MediaForge commands |
+| --- | --- |
+| GIF from a video attachment, reply, or direct URL | `/gif`, `/togif`, `$gif`, `$gifurl`, or **Apps → Convert to GIF** on a video message. |
+| GIF help and channel diagnostics | `$gif help`, `/gifhelp`, `/gifstatus`. |
+| Download a video or audio | `/videodl`, `$download`, `$get`, or their aliases. |
+| Inspect a source without downloading it | `/videoinfo` or `$videoinfo`. When legacy prefixes are enabled, `?info`, `?i` and `?details` also work. |
+| Uptime and storage usage | `/stats`, `$status`, and `$ping` for gateway latency. |
+| Remove hosted downloader videos | `/cleanup confirmation:yes` or `$cleanup yes`. Restricted to IDs in `media_host_admin_ids`. |
+
+Use `/togif video:<attachment> quality:high start:12 duration:6` or `$gif high start=12 duration=6` when attached to or replying to a video. For a direct file use `/togif url:https://example.com/clip.mp4` or `$gif https://example.com/clip.mp4 original start=4 duration=3`. Presets are `low`, `medium`, `high`, and `original`. The right-click action uses medium quality. Presets bypass automatic resolution resizing. Existing MediaForge frame and FPS limits still apply before conversion. Responses show clip length and processing time. The direct GIF downloader accepts public HTTP(S) files on standard ports and checks each redirect and the resolved address before connecting.
+
+Downloads and metadata lookup take an explicit URL or use the invoking message, its same-channel reply, or the immediately preceding message. Message lookup requires Read Message History. Video downloads are normalized to H.264/AAC MP4 and can use a hosted video player with a poster, a download link, and Discord preview metadata. All new player, media, and poster routes live under `/media/`. The existing Nginx location handles them. For a Discord embed, the configured HTTPS origin must be accessible to Discord and the bot needs Embed Links.
+
+### Video limits, archival, and updates
+
+- `video_workers` caps simultaneous GIF conversions, metadata lookups, and downloads. `video_job_timeout` bounds the queued video job, including downloading and conversion. `video_allowed_guild_ids` can restrict video commands to specific servers.
+- MediaForge retains its existing `max_file_size` input cap and `way_too_big_size` result cap. If replacing a 2 GB downloader, raise the caps only when your temporary storage, archive, and job limits can handle those files. For an internet-facing bot, restrict downloader egress to keep extractors and CDN requests away from private services.
+- Optional SSD/HDD storage keeps newer media in `media_host_directory`. Set `media_host_archive_directory` to an existing separate archive mount and size the hot tier with `media_host_hot_bytes` and `media_host_hot_days`. Files move to the archive without link changes or automatic deletion. Keep the hot directory for playback metadata and posters, and keep the audit directory separate. In Docker, bind-mount the real archive disk into the container and use its in-container path. Prefer one bot instance per set of mounts.
+- By default, new uploads that fit in Discord stay as attachments. Set `download_keep_attachments = True` to keep server copies of those MP4s as the standalone downloader did. Cleanup applies to hosted videos registered by the downloader, skips active transfers, and retains audit records. Older hosted links from before the watch-page feature remain available.
+- Set `ytdlp_update_directory` to a private persistent path to check for stable releases at startup and daily. Install `uv` and allow outbound HTTPS to PyPI and its package files. The updater verifies a separate Python environment before switching new jobs to it. The bundled dependency remains available if no refreshed version works. For Docker, mount a separate persistent volume at this path. Keep it outside the web and temp directories. Use the normal MediaForge image build to refresh FFmpeg, Python, Deno, and the application dependencies.
 
 ### Keep old links online during the cutover
 
@@ -255,7 +274,15 @@ location /gifs/ {
 
 - **Old downloads.** Keep Discord Download Bot running in its documented `--web-only` mode and proxy the old domain to it. Retain the original hot, archive, and state mounts and the old `EXTERNAL_BASE_URL`. Forward `/watch/`, `/videos/`, and `/thumbnails/` unchanged so browser playback, previews, and direct links resolve. Static Nginx can also serve these URLs if you first export the watch pages and preserve the matching videos and posters across both storage tiers. [Discord Download Bot deployment guide](https://github.com/reamnet/Discord-Download-bot#development)
 
-Before stopping either old bot, open an existing GIF link and an existing watch-page link through their public domains. Test browser seeking and the direct video link as well. This first phase covers the shared command and delivery workflows. The standalone context menu, metadata lookup, watch-page generation for new uploads, archive tiering, and runtime updater are outside this phase.
+For the existing Download Bot Compose project, create a `compose.web-only.yaml` override and start it with `docker compose -f compose.yaml -f compose.web-only.yaml up -d`. It keeps the existing mounts and HTTP port without logging into Discord.
+
+```yaml
+services:
+  bot:
+    command: ["python", "-m", "videobot", "--web-only"]
+```
+
+Keep both Compose arguments for future restarts. Before retiring either original Discord application, open existing GIF and watch-page links through their public domains, test video seeking, and try a fresh attachment, right-click GIF, direct URL, and hosted video in Discord with the MediaForge account.
 
 ## Optional outbound integrations
 

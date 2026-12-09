@@ -1,6 +1,7 @@
 import asyncio
 import inspect
 import typing
+from time import monotonic
 from urllib.parse import urlparse
 
 import discord
@@ -16,6 +17,7 @@ import utils.tempfiles
 from core import queue
 from core.clogs import logger
 from core.delivery import prepare_media, send_media
+from utils.public_video import save_public_video
 from utils.scandiscord import imagesearch
 from utils.web import saveurls
 
@@ -23,7 +25,8 @@ from utils.web import saveurls
 async def process(ctx: commands.Context, func: callable, inputs: list, *args,
                   slashfiles: list[discord.Attachment] | None = None,
                   resize=True, expectimage=True, uploadresult=True, run_parallel=False, spoiler=False,
-                  name: str | None = None, **kwargs):
+                  name: str | None = None, public_video_url: str | None = None, host_on_missing_permission=False,
+                  report_clip=False, **kwargs):
     """
     The core function of the bot. Gathers media and sends it to the proper function.
 
@@ -36,10 +39,12 @@ async def process(ctx: commands.Context, func: callable, inputs: list, *args,
     :param expectimage: is func() supposed to return a result? if true, it expects an image. if false, can use a
         string.
     :param uploadresult: if true, uploads the result automatically.
+    :param public_video_url: explicitly requested public video for a single video input
     :param run_parallel: for sync functions only, run without blocking
     :return: filename of processed media
     """
 
+    started = monotonic()
     result = None
     msg: typing.Optional[discord.Message] = None
 
@@ -64,7 +69,9 @@ async def process(ctx: commands.Context, func: callable, inputs: list, *args,
     try:
         async with utils.tempfiles.TempFileSession():
             # get media from channel
-            if inputs:
+            if public_video_url is not None:
+                files = [await queue.enqueue(save_public_video(public_video_url))]
+            elif inputs:
                 if isinstance(slashfiles, discord.Attachment):
                     slashfiles = [slashfiles]
                 elif slashfiles is None:
@@ -161,8 +168,13 @@ async def process(ctx: commands.Context, func: callable, inputs: list, *args,
                     if result and expectimage and uploadresult:
                         logger.info("Uploading...")
                         await updatestatus("Preparing delivery...")
-                        await send_media(ctx, result, message=msg if ctx.interaction else None,
-                                         filename=name, spoiler=spoiler)
+                        content = ""
+                        if report_clip:
+                            length = await processing.ffmpeg.ffprobe.get_duration(result)
+                            content = f"Clip: {length:.2f}s · Processed in: {monotonic() - started:.2f}s"
+                        await send_media(ctx, result, content=content, message=msg if ctx.interaction else None,
+                                         filename=name, spoiler=spoiler,
+                                         host_on_missing_permission=host_on_missing_permission)
 
             else:  # no media found but media expected
                 logger.info("No media found.")

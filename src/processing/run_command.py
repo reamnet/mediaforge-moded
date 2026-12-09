@@ -3,6 +3,7 @@ import os
 import re
 import subprocess
 import sys
+from contextlib import suppress
 
 from core.clogs import logger
 
@@ -35,7 +36,14 @@ async def run_command(*args: str):
     logger.debug(f"PID {process.pid}: {args}")
 
     # Wait for the subprocess to finish
-    stdout, stderr = await process.communicate()
+    try:
+        stdout, stderr = await process.communicate()
+    except asyncio.CancelledError:
+        if process.returncode is None:
+            with suppress(ProcessLookupError):
+                process.kill()
+        await process.communicate()
+        raise
 
     try:
         result = stdout.decode().strip() + stderr.decode().strip()

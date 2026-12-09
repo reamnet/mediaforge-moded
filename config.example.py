@@ -23,6 +23,12 @@ min_size = 100
 max_size = 2000
 # maximum size, in bytes, to download. see https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Length
 max_file_size = 25_000_000
+video_workers = 2  # combined GIF, metadata, and downloader jobs
+video_job_timeout = 300  # overall video job time limit, in seconds
+video_allowed_guild_ids = []  # empty permits any guild or DM
+video_legacy_prefixes = False  # enable the original !gif and ?get command families
+ytdlp_update_directory = None  # writable persistent directory enables daily stable yt-dlp updates
+bot_host_name = None  # defaults to the runtime hostname
 # maximum file size, in bytes, that a file can be. if resulting file is bigger than this, mediaforge instantly gives
 # up and does not try to upload nor resize the file.
 way_too_big_size = 100_000_000
@@ -58,6 +64,11 @@ media_host_bind = "127.0.0.1"  # use "0.0.0.0" inside Docker
 media_host_port = 8090
 media_host_directory = "hosted-media"  # separate from override_temp_dir
 media_host_log_directory = "hosted-media-logs"  # private and separate from the media and temp directories
+media_host_archive_directory = None  # optional writable mount on the archive disk
+media_host_hot_bytes = 10 * 1024**3
+media_host_hot_days = 30  # age to move to archive. 0 disables age-based archival.
+media_host_admin_ids = []  # Discord user IDs authorized to run cleanup
+download_keep_attachments = False  # opt in to keeping MP4s that already fit in Discord
 # configured emoji size upload limit, in bytes
 emoji_upload_limit = 256 * 1024 #  256 KiB, seems to be the default emoji limit?
 # configured sticker size upload limit, in bytes
