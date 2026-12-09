@@ -23,8 +23,10 @@ async def handlemessagesave(m: discord.Message, ignoreatts: list[discord.Attachm
     :return: list of file URLs detected in the message
     """
     # weird half-message thing that starts threads, get the actual parent message
-    if m.type == discord.MessageType.thread_starter_message:
-        m = m.reference.resolved
+    if m and m.type == discord.MessageType.thread_starter_message:
+        m = m.reference.resolved if m.reference else None
+    if not isinstance(m, discord.Message):
+        return []
     detectedfiles = []
     if len(m.embeds):
         for embed in m.embeds:
@@ -94,3 +96,38 @@ async def imagesearch(ctx, nargs=1, ignore: list[discord.Attachment] | None = No
             if len(outfiles) >= nargs:
                 return outfiles[:nargs]
     return []
+
+
+async def video_download_source(ctx: commands.Context) -> str | None:
+    """Find an attached video or a URL from the reply or immediately preceding message."""
+    message = ctx.message
+    reference = message.reference
+    if reference and (reference.channel_id != ctx.channel.id or reference.message_id is None):
+        reference = None
+
+    def source_from(message):
+        for attachment in message.attachments:
+            mime = attachment.content_type or ""
+            if mime.startswith("video/") or attachment.filename.lower().endswith(
+                    (".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v")):
+                return attachment.url
+        match = re.search(r"https?://[^\s<>]+", message.content, re.IGNORECASE)
+        if match:
+            url = match.group().rstrip(".,!?")
+            while url.endswith(")") and url.count(")") > url.count("("):
+                url = url[:-1]
+            return url
+        return None
+
+    if source := source_from(message):
+        return source
+    if ctx.guild and not ctx.channel.permissions_for(ctx.author).read_message_history:
+        return None
+    try:
+        if reference:
+            previous = await ctx.channel.fetch_message(reference.message_id)
+        else:
+            previous = await anext(ctx.channel.history(limit=1, before=message), None)
+    except discord.HTTPException:
+        return None
+    return source_from(previous) if previous is not None else None

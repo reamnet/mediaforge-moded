@@ -234,6 +234,29 @@ To verify the proxy, temporarily lower `file_upload_limit`, run a media command 
 
 Run the local delivery tests with `uv run --locked python -m unittest discover -s tests`. They use the example config and a local HTTP listener.
 
+## Consolidating the standalone Discord bots
+
+- Use `/togif` with a video attachment and optional `quality` (`low`, `medium`, `high`, or `original`), `start`, and `duration`. Times are in seconds. Prefix examples include `$gif high 12 6` when attached to or replying to a video. Omitting all options keeps the existing conversion. Explicit presets bypass the usual resolution resize, while MediaForge's existing input frame and FPS limits still apply before conversion.
+- Use `/videodl`, `$download`, or `$get` with a video URL. Without a URL, the command uses media from the invoking message, the same-channel reply, or the immediately preceding message if there is no reply. Looking up other messages requires Read Message History. Video output is prepared as H.264/AAC MP4 for playback. The existing audio option is still available.
+- New oversized results use MediaForge's existing `/media/` route and permanent private upload audit. MediaForge's configured input and result caps still apply. Use the bot owner's `$sync` command after updating to register the new slash options. Prefix examples assume the default `$` prefix.
+
+### Keep old links online during the cutover
+
+Keep the legacy DNS names, TLS certificates, and paths. Point each old virtual host at its legacy storage service. Route new MediaForge links using the separate MediaForge origin configured above.
+
+- **Old GIFs.** Mount the existing GIF directory read-only as `/srv/legacy/gifs` in Nginx. In the old GIF domain's HTTPS server block, use the location below. It maps `/gifs/example.gif` to `/srv/legacy/gifs/example.gif`. Disable the standalone bot's cleanup before retiring it.
+
+```nginx
+location /gifs/ {
+    alias /srv/legacy/gifs/;
+    autoindex off;
+}
+```
+
+- **Old downloads.** Keep Discord Download Bot running in its documented `--web-only` mode and proxy the old domain to it. Retain the original hot, archive, and state mounts and the old `EXTERNAL_BASE_URL`. Forward `/watch/`, `/videos/`, and `/thumbnails/` unchanged so browser playback, previews, and direct links resolve. Static Nginx can also serve these URLs if you first export the watch pages and preserve the matching videos and posters across both storage tiers. [Discord Download Bot deployment guide](https://github.com/reamnet/Discord-Download-bot#development)
+
+Before stopping either old bot, open an existing GIF link and an existing watch-page link through their public domains. Test browser seeking and the direct video link as well. This first phase covers the shared command and delivery workflows. The standalone context menu, metadata lookup, watch-page generation for new uploads, archive tiering, and runtime updater are outside this phase.
+
 ## Optional outbound integrations
 
 Leave `heartbeaturl` and `bot_list_data` unset or `None` to keep heartbeat and bot-list reporting disabled. Set `heartbeaturl` only to your own monitor. Use your own bot-list tokens if you opt into posting server counts. When migrating an existing `config.py`, review these values and replace any old `tips` or custom Discord emoji IDs with the current example values or your own.

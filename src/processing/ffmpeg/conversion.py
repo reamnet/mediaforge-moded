@@ -1,5 +1,8 @@
+import math
+
 from config import temp_vipscodec
-from processing.ffmpeg.ffprobe import va_codecs, get_acodec, get_vcodec, get_frame_rate
+from processing.ffmpeg.ffprobe import va_codecs, get_acodec, get_vcodec, get_frame_rate, get_duration
+from processing.common import NonBugError
 from processing.mediatype import VIDEO, AUDIO, IMAGE, GIF
 from processing.run_command import run_command
 from utils.tempfiles import reserve_tempfile
@@ -172,3 +175,43 @@ async def toapng(video):
     # ffmpeg method, removes dependence on apngasm but bigger and worse quality
     # outname = reserve_tempfile("png")
     # await run_command("ffmpeg", "-i", video, "-f", "apng", "-plays", "0", outname)
+
+
+async def discord_mp4(video, codec):
+    """Prepare an MP4 for Discord and browser playback."""
+    output = reserve_tempfile("mp4")
+    _, audio_stream = await va_codecs(video)
+    compatible = codec["codec_name"] == "h264" and codec.get("pix_fmt") == "yuv420p"
+    video_args = ["-c:v", "copy"] if compatible else [
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-vf", "scale=ceil(iw/2)*2:ceil(ih/2)*2"
+    ]
+    audio_args = ["-c:a", "copy"] if audio_stream == "aac" else ["-c:a", "aac"]
+    await run_command("ffmpeg", "-i", video, "-map", "0:v:0", "-map", "0:a:0?",
+                      *video_args, *audio_args, "-movflags", "+faststart", output)
+    return output
+
+
+async def video_clip_to_gif(video, quality, start, duration):
+    """Convert with an explicit palette, frame-rate cap, and bounding box."""
+    if not math.isfinite(start) or start < 0 or (
+            duration is not None and (not math.isfinite(duration) or duration <= 0)):
+        raise NonBugError("Use a non-negative start and a positive duration.")
+    length = await get_duration(video)
+    if start >= length:
+        raise NonBugError("The start time is past the end of the available video.")
+
+    presets = {"low": (480, 10, 96), "medium": (720, 15, 128), "high": (1080, 24, 256)}
+    filters = []
+    colors = 256
+    if quality in presets:
+        size, max_fps, colors = presets[quality]
+        fps = min(max_fps, await get_frame_rate(video))
+        filters.extend([f"fps={fps}", f"scale='min({size},iw)':'min({size},ih)':force_original_aspect_ratio=decrease"])
+    filters.extend(["split[a][b]", f"[a]palettegen=max_colors={colors}[p]", "[b][p]paletteuse"])
+    graph = ",".join(filters[:-2]) + ";" + ";".join(filters[-2:])
+    output = reserve_tempfile("gif")
+    timing = ["-t", str(duration)] if duration is not None else []
+    await run_command("ffmpeg", "-filter_complex_threads", "1", "-ss", str(start), *timing,
+                      "-i", video, "-filter_complex", graph, "-an", "-fps_mode", "vfr", output)
+    output.lock_codec = True
+    return output

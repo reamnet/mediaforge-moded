@@ -13,13 +13,13 @@ import processing.ffmpeg.conversion
 import processing.ffmpeg.ffprobe
 import utils.discordmisc
 import utils.web
+from core import queue
 from core.delivery import prepare_media, send_media
 from core.process import process
-from processing.common import run_parallel
+from processing.common import NonBugError, run_parallel
 from processing.mediatype import VIDEO, AUDIO, IMAGE, GIF
 from processing.other import ytdownload
 from utils import scandiscord
-from utils.common import prefix_function
 from utils.dpy import UnicodeEmojisConverter
 from utils.tempfiles import reserve_tempfile, GifvUrl
 
@@ -85,62 +85,65 @@ class Conversion(commands.Cog, name="Conversion"):
             await ctx.send(f"{config.emojis['warning']} No valid user, guild, or message ID found.")
 
     @commands.hybrid_command(
-        aliases=["youtube", "youtubedownload", "youtubedl", "ytdownload", "download", "dl", "ytdl"])
-    async def videodl(self, ctx, videourl, videoformat: typing.Literal["video", "audio"] = "video"):
+        aliases=["youtube", "youtubedownload", "youtubedl", "ytdownload", "download", "get", "dl", "vid", "ytdl"])
+    async def videodl(self, ctx, videourl: str | None = None, videoformat: typing.Literal["video", "audio"] = "video"):
         """
         Downloads a web hosted video from sites like youtube.
         Any site here works: https://ytdl-org.github.io/youtube-dl/supportedsites.html
 
         :param ctx: discord context
-        :param videourl: the URL of a video or the title of a youtube video.
+        :param videourl: A URL or search term. Leave empty to use media from the conversation.
         :param videoformat: download audio or video.
         """
+        videourl = videourl.strip().strip("<>") if videourl else await scandiscord.video_download_source(ctx)
+        if not videourl:
+            raise NonBugError("Paste a video URL, attach a video, or reply to a message containing one.")
         msg = await ctx.reply(f"{config.emojis['working']} Downloading from site...", mention_author=False)
+
+        async def download():
+            result = await run_parallel(ytdownload, videourl, videoformat)
+            if result is None:
+                raise NonBugError("No available downloads found within the configured download limit.")
+            if videoformat == "video" and (codec := await processing.ffmpeg.ffprobe.get_vcodec(result)):
+                result = await processing.ffmpeg.conversion.discord_mp4(result, codec)
+            return await prepare_media(ctx, result)
+
         try:
-            async with (utils.tempfiles.TempFileSession()):
-                r = await run_parallel(ytdownload, videourl, videoformat)
-                if r:
-                    r = await prepare_media(ctx, r)
-                    txt = ""
-                    vcodec = await processing.ffmpeg.ffprobe.get_vcodec(r)
-                    acodec = await processing.ffmpeg.ffprobe.get_acodec(r)
-                    # sometimes returns av1 codec
-                    if vcodec and vcodec["codec_name"] not in ["h264", "gif", "webp", "png", "jpeg"]:
-                        txt += f"The returned video is in the `{vcodec['codec_name']}` " \
-                               f"({vcodec['codec_long_name']}) codec. Discord might not be able embed this " \
-                               f"format. You can use " \
-                               f"`{await prefix_function(self.bot, ctx.message, True)}reencode` " \
-                               "to change the codec, though this may increase the filesize or decrease the quality.\n"
-                    if acodec and acodec["codec_name"] not in ["mp3", "aac"]:
-                        # people dont like aac but modern devices can play aac
-                        txt += f"The returned audio is in the `{acodec['codec_name']}` " \
-                               f"({acodec['codec_long_name']}) codec. Some devices cannot embed or play this." \
-                               f"You can use `{await prefix_function(self.bot, ctx.message, True)}reencode` " \
-                               f"to change the codec, though this may increase the filesize or decrease the quality."
-                    if acodec and acodec["codec_name"] and acodec == "aac" and not vcodec:
-                        txt += f"The returned audio is in the `{acodec['codec_name']}` " \
-                               f"({acodec['codec_long_name']}) codec. " \
-                               f"You can use `{await prefix_function(self.bot, ctx.message, True)}reencode` " \
-                               f"to change the codec, though this may increase the filesize or decrease the quality."
-                    await msg.edit(content=f"{config.emojis['working']} Preparing delivery...")
-                    await send_media(ctx, r, content=txt)
+            async with utils.tempfiles.TempFileSession():
+                result = await queue.enqueue(download())
+                await msg.edit(content=f"{config.emojis['working']} Preparing delivery...")
+                if ctx.interaction:
+                    await send_media(ctx, result, message=msg)
                 else:
-                    await ctx.reply(f"{config.emojis['warning']} No available downloads found within the configured "
-                                    f"download limit.")
-                # os.remove(r)
-                await msg.delete()
-        except youtube_dl.DownloadError as e:
-            await ctx.reply(f"{config.emojis['2exclamation']} {e}")
+                    await send_media(ctx, result)
+        except youtube_dl.DownloadError as exc:
+            raise NonBugError(str(exc)) from exc
+        finally:
+            if not ctx.interaction:
+                try:
+                    await msg.delete()
+                except discord.HTTPException:
+                    pass
 
     @commands.hybrid_command(aliases=["gif", "videotogif"])
-    async def togif(self, ctx, video: discord.Attachment | None = None):
+    async def togif(self, ctx, video: discord.Attachment | None = None,
+                    quality: typing.Literal["low", "medium", "high", "original"] | None = None,
+                    start: commands.Range[float, 0, None] = 0,
+                    duration: commands.Range[float, 0, None] | None = None):
         """
-        Converts a video to a GIF.
+        Converts a video to a GIF with optional quality and trimming.
 
         :param ctx: discord context
-        :param video: A video.
+        :param video: A video attachment or a video from the conversation.
+        :param quality: GIF quality preset. Omit to use MediaForge's standard conversion.
+        :param start: Start time in seconds.
+        :param duration: Clip length in seconds.
         """
-        await process(ctx, processing.ffmpeg.conversion.videotogif, [[VIDEO]], slashfiles=video)
+        if quality is None and not start and duration is None:
+            await process(ctx, processing.ffmpeg.conversion.videotogif, [[VIDEO]], slashfiles=video)
+            return
+        await process(ctx, processing.ffmpeg.conversion.video_clip_to_gif, [[VIDEO]],
+                      quality or "medium", start, duration, slashfiles=video, resize=False)
 
     # discord fucks apng uploads, not much i can do about that
     # @commands.hybrid_command(aliases=["apng", "videotoapng", "giftoapng"])

@@ -102,7 +102,7 @@ async def get_vcodec(filename):
     :return: dict containing "codec_name" and "codec_long_name"
     """
     out = await run_command("ffprobe", "-v", "panic", "-select_streams", "v:0", "-show_entries",
-                            "stream=codec_name,codec_long_name",
+                            "stream=codec_name,codec_long_name,pix_fmt",
                             "-print_format", "json", filename)
     out = json.loads(out)
     if out["streams"]:

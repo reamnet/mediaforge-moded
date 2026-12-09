@@ -79,12 +79,11 @@ async def process(ctx: commands.Context, func: callable, inputs: list, *args,
                     # search for any missing
                     # pass the slashfiles so if we get attachments via the param via a text command, we can ignore them
                     searched_urls = await imagesearch(ctx, missing_file_count, [s for s in slashfiles if s is not None])
-                    # insert into list
-                    index = 0
-                    for i, url in enumerate(urls):
-                        if url is None:
-                            urls[i] = searched_urls[index]
-                            index += 1
+                    if len(searched_urls) < missing_file_count:
+                        urls = []
+                    else:
+                        found = iter(searched_urls)
+                        urls = [url if url is not None else next(found) for url in urls]
                 # spoiler if needed
                 spoiler = spoiler or any([urlparse(u).path.split("/")[-1].startswith("SPOILER_") for u in urls])
                 files = await saveurls(urls)
