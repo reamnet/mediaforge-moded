@@ -27,8 +27,3 @@ by default.
 MediaForge stores server prefixes and bans in SQLite. Operators control log retention and can optionally send
 heartbeats to an uptime monitor or server counts to bot listings they configured. Contact the operator of the
 instance you use for questions about its data handling. The source is available on GitHub. [MediaForge fork](https://github.com/reamnet/mediaforge-moded)
-
-## Remember the Human
-
-I am only human, and although I will try my best to uphold these practices, the chance of a mistake, hack, or other
-attack is non-zero, and I am not liable for any damages caused.
