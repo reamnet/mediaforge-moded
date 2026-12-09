@@ -1,7 +1,4 @@
-# ![MediaForge](https://raw.githubusercontent.com/machineonamission/mediaforge/master/media/banner.png)
-[![Discord Bots](https://top.gg/api/widget/status/780570413767983122.svg)](https://top.gg/bot/780570413767983122)
-[![Discord Bots](https://top.gg/api/widget/servers/780570413767983122.svg)](https://top.gg/bot/780570413767983122)
-[![Discord Bots](https://top.gg/api/widget/upvotes/780570413767983122.svg)](https://top.gg/bot/780570413767983122)
+# ![MediaForge](https://raw.githubusercontent.com/reamnet/mediaforge-moded/master/media/external/banner.png)
 ## A Discord bot for editing and creating videos, images, GIFs, and more!
 
 MediaForge is a general purpose media editing tool mainly for meme creation, inspired by [Essem's esmBot](https://github.com/esmBot/esmBot).
@@ -65,7 +62,7 @@ MediaForge is a general purpose media editing tool mainly for meme creation, ins
 - **$jermatext**: Cut and slice the popular Jerma sus meme to any message
 - **$trollface**: Colors a trollface with an image.
 ### Other
-- **$about**: Lists important links related to MediaForge such as the official server.
+- **$about**: Links to the installed bot's invite and the MediaForge repository.
 - **$addemoji**: Adds a file as an emoji to a server. Both MediaForge and the command caller must have the Manage Emojis permission.
 - **$attributions**: Lists most libraries and programs this bot uses.
 - **$feedback**: Give feedback for the bot.

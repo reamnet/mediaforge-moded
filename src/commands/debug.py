@@ -144,8 +144,8 @@ class Debug(commands.Cog, name="Owner Only", command_attrs=dict(hidden=True)):
     @commands.command(aliases=["beat"])
     @commands.is_owner()
     async def heartbeat(self, ctx):
-        if hasattr(config, "heartbeaturl"):
-            await fetch(config.heartbeaturl)
+        if url := getattr(config, "heartbeaturl", None):
+            await fetch(url)
             await ctx.reply("Successfully sent heartbeat.")
         else:
             await ctx.reply("No heartbeat URL set in config.")

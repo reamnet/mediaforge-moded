@@ -24,7 +24,7 @@ invoked the command claims full responsibility.
 
 MediaForge was programmed by a human, and therefore is susceptible to human and other forms of error. MediaForge makes
 no guarantee of 100% intended behavior. If you
-[report an issue on the GitHub](https://github.com/machineonamission/mediaforge/issues), I will be more likely to attempt
+[report an issue on the GitHub](https://github.com/reamnet/mediaforge-moded/issues), I will be more likely to attempt
 to correct the issue, though no guarantee is made.
 
 ## User and Server Bans

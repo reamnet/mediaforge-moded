@@ -1,0 +1,7 @@
+.venv/
+config.py
+config.txt
+database.db*
+discord.log
+hosted-media/
+**/__pycache__/

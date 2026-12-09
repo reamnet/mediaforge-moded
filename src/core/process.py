@@ -15,6 +15,7 @@ import processing.mediatype
 import utils.tempfiles
 from core import queue
 from core.clogs import logger
+from core.delivery import prepare_media, send_media
 from utils.scandiscord import imagesearch
 from utils.web import saveurls
 
@@ -140,8 +141,10 @@ async def process(ctx: commands.Context, func: callable, inputs: list, *args,
                                 command_result = func(*args, **kwargs)
                         if expectimage and command_result:
                             re_encoded = await processing.ffmpeg.conversion.allreencode(command_result)
-                            ensured_size = await processing.ffmpeg.ensuresize.assurefilesize(re_encoded, command_result)
-                            command_result = ensured_size
+                            if uploadresult:
+                                command_result = await prepare_media(ctx, re_encoded, command_result)
+                            else:
+                                command_result = await processing.ffmpeg.ensuresize.assurefilesize(re_encoded, command_result)
                         return command_result
 
                     result = await queue.enqueue(run())
@@ -156,15 +159,11 @@ async def process(ctx: commands.Context, func: callable, inputs: list, *args,
                             await ctx.reply(result)
 
                     # if we need to upload image, do that
-                    if result and expectimage:
+                    if result and expectimage and uploadresult:
                         logger.info("Uploading...")
-                        await updatestatus("Uploading...")
-                        if uploadresult:
-                            if ctx.interaction:
-                                await msg.edit(content="",
-                                               attachments=[discord.File(result, spoiler=spoiler, filename=name)])
-                            else:
-                                await ctx.reply(file=discord.File(result, spoiler=spoiler, filename=name))
+                        await updatestatus("Preparing delivery...")
+                        await send_media(ctx, result, message=msg if ctx.interaction else None,
+                                         filename=name, spoiler=spoiler)
 
             else:  # no media found but media expected
                 logger.info("No media found.")

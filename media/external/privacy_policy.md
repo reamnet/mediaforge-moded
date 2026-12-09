@@ -13,18 +13,18 @@ debugging but is never publicly released nor permanently stored.
 
 ## Media
 
-When requested by a command, MediaForge scans the channel of command invocation for media. Anything that isn't media is
-ignored. One or more medias are downloaded for the command and, depending on if the command is successful, a media may
-be sent back. Media is stored in a temporary directory in memory and is designed to be deleted as soon as it's not
-needed. MediaForge makes no guarantee that this deletion is always successful, but it will never be shared publicly or
-permanently stored.
+When requested by a command, MediaForge searches the channel for media, downloads it to temporary storage, and
+cleans up those temporary files after processing.
 
-## Self-Hosted Instances
+If the operator enables hosted downloads, oversized results are copied to a separate directory on the host.
+Anyone with a download link can retrieve the result until it expires. The operator controls retention and any
+reverse proxy logging. Hosted downloads are disabled by default.
 
-The ID of the official MediaForge bot is `780570413767983122`. MediaForge
-is [open-source](https://github.com/machineonamission/mediaforge) and designed to be flexible for
-others to host their own copy of MediaForge. MediaForge makes no guarantee that any self-hosted copy of MediaForge
-follows the official privacy policy.
+## Self-hosted instances
+
+MediaForge stores server prefixes and bans in SQLite. Operators control log retention and can optionally send
+heartbeats to an uptime monitor or server counts to bot listings they configured. Contact the operator of the
+instance you use for questions about its data handling. The source is available on GitHub. [MediaForge fork](https://github.com/reamnet/mediaforge-moded)
 
 ## Remember the Human
 

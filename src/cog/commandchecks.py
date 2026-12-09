@@ -27,13 +27,7 @@ class CommandChecksCog(commands.Cog):
                 outtext += f" for the following reason:\n{quote(ban[0])}\n"
             else:
                 outtext += f".\n"
-            outtext += f"To appeal this, "
-            if self.bot.owner_id == 214511018204725248:  # my ID; public bot
-                outtext += "raise an issue at https://github.com/machineonamission/mediaforge/issues/new?assignees=" \
-                           "&labels=unban+request&template=unban_request.yaml&title=Unban+request+for" \
-                           "+%3CYOUR+NAME+HERE%3E"
-            else:
-                outtext += "contact the bot owner."
+            outtext += "To appeal this, contact the bot owner."
             raise commands.CheckFailure(outtext)
         else:
             return True

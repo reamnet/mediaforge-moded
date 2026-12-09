@@ -33,13 +33,18 @@ def ytdownload(vid, form):
         if info.get("is_live"):
             return "Livestreams cannot be downloaded"
 
+    # Prefer smaller downloads only when the bot has to attach the result to Discord.
+    preferred_size = config.file_upload_limit
+    if getattr(config, "media_host_url", None):
+        preferred_size = config.max_file_size
+
     opts = {
         "quiet": True,
         "outtmpl": f"{name}.%(ext)s",
         "default_search": "auto",
         "merge_output_format": "mp4",
         # try to fit in upload size, then fall back to max upload size
-        "format": f'((bestvideo+bestaudio/best)[filesize_approx<{config.file_upload_limit}])/'
+        "format": f'((bestvideo+bestaudio/best)[filesize_approx<{preferred_size}])/'
                   f'((bestvideo+bestaudio/best)[filesize_approx<?{config.max_file_size}])',
         'format_sort': ['+acodec:mp3:aac', '+vcodec:h264'],  # prefer h264 and mp3/aac, discord embeds better
         "max_filesize": config.max_file_size,
@@ -47,7 +52,7 @@ def ytdownload(vid, form):
         "match_filter": live_filter  # no livestreams because they break things
     }
     if form == "audio":
-        opts['format'] = (f"bestaudio[filesize_approx<{config.file_upload_limit}]/"
+        opts['format'] = (f"bestaudio[filesize_approx<{preferred_size}]/"
                           f"bestaudio[filesize_approx<?{config.max_file_size}]")
         # opts['postprocessors'] = [{
         #     'key': 'FFmpegExtractAudio',

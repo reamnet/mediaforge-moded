@@ -1,18 +1,5 @@
 # ![MediaForge](media/external/banner.png)
 
-# [Invite MediaForge!](https://discord.com/oauth2/authorize?client_id=780570413767983122)
-
-[![Discord Bots](https://top.gg/api/widget/780570413767983122.svg)](https://top.gg/bot/780570413767983122)
-
-![Total Lines](https://img.shields.io/endpoint?url=https://ghloc.vercel.app/api/machineonamission/mediaforge/badge?filter=.py&style=flat&label=Lines%20of%20Code)
-[![wakatime](https://wakatime.com/badge/user/ceaa3b2d-5469-499f-97ed-b23bda26c31a/project/7114917f-f795-4c9f-aadf-0e66528176be.svg)](https://wakatime.com/@machineonamission/projects/ttvriomkzo)
-[![stars](https://img.shields.io/github/stars/machineonamission/mediaforge?style=social)](https://github.com/machineonamission/mediaforge/stargazers)
-[![uptime](https://app.statuscake.com/button/index.php?Track=6022597&Design=6)](https://uptime.statuscake.com/?TestID=JyWrfGfIjT)
-[![MediaForge Discord](https://discordapp.com/api/guilds/803788965215338546/widget.png)](https://machineonamission.me/discord)
-[![built with immense swag](https://img.shields.io/static/v1?label=built+with&message=immense+swag&color=D262BA)](https://knowyourmeme.com/memes/trollface)
-
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/Q5Q75US4A)
-
 ### A Discord bot for editing and creating videos, images, GIFs, and more!
 
 ## general technical info about the bot
@@ -34,8 +21,10 @@ All you need to install yourself is [Docker Desktop](https://docs.docker.com/get
 once that's installed, run these commands in your terminal of choice.
 
 ```shell
-docker build -t machineonamission/mediaforge https://github.com/machineonamission/mediaforge.git
-docker run -it --cap-add SYS_NICE --name mediaforge machineonamission/mediaforge
+git clone https://github.com/reamnet/mediaforge-moded.git
+cd mediaforge-moded
+docker build -t mediaforge-moded .
+docker run -it --cap-add SYS_NICE --name mediaforge mediaforge-moded
 ```
 
 on linux, you may need to run docker with `sudo`
@@ -46,7 +35,7 @@ you'll need the appropriate drivers installed on the host OS for this to work.
 if the installation succeeded, you should be prompted with some options. you'll need to select "Edit Config". this will
 open a text editor within your terminal. the 1 required config setting to change for proper functionality is the
 [discord token](https://github.com/reactiflux/discord-irc/wiki/creating-a-discord-bot-&-getting-a-token). be sure not to
-add or remove quotes. press `CTRL+S` to save and `CTRL+X` to exit.
+add or remove quotes. press `CTRL+S` to save and `CTRL+X` to exit. Enable the Message Content intent in the Discord developer portal for prefix commands.
 
 if you don't want to use the built-in text editor, you can [get the example config from GitHub](config.example.py), hold
 down `CTRL+K` to clear the file and then use `CTRL+V` to paste in your config.
@@ -107,7 +96,7 @@ docker [build arguments](https://docs.docker.com/engine/reference/commandline/bu
 or [environment variables](https://docs.docker.com/engine/reference/commandline/run/#env)
 .
 `AUTOMODE`: set to "ON" to enable automode
-`AUTOUPDATE`: set to "ON" to update code and packages every run
+`AUTOUPDATE`: set to "ON" to update code from `reamnet/mediaforge-moded`'s `master` branch and refresh packages on each run
 `CONFIG`: base64 encoded version of your config file.
 
 #### to encode base 64
@@ -188,7 +177,7 @@ the bot uses many external CLI programs for media processing.
 
 - create a copy of [`config.example.py`](config.example.py) and name it `config.py`.
 - insert/change the appropriate config settings such as your discord api token. be sure not to add or remove quotes.
-- the 2 required config settings to change for proper functionality are the discord and tenor tokens.
+- Set `bot_token` for your own Discord application. Enable Message Content under Privileged Gateway Intents if you use prefix commands. The bot's `about` command provides the invite for the running instance.
 
 ### python
 
@@ -200,6 +189,53 @@ the bot uses many external CLI programs for media processing.
   and write to the
   directory it lives in and also access/execute all the aforementioned libraries
 - terminate the bot by running the `shutdown` command, this will _probably_ close better than a termination
+
+## Oversized downloads behind a reverse proxy
+
+Set `media_host_url` in `config.py` and restart MediaForge. The bot starts an internal HTTP listener and posts a download link when the processed file exceeds the smaller of `file_upload_limit` and Discord's available attachment limit. The example configuration uses 20 MiB. Existing configurations keep their current limit. Files within the limit are attached as usual. With hosting disabled, the bot still tries to shrink oversized media to fit Discord.
+
+```python
+file_upload_limit = 20 * 1024**2
+media_host_url = "https://media.example.com"
+media_host_bind = "127.0.0.1"
+media_host_port = 8090
+media_host_directory = "hosted-media"
+media_host_ttl_seconds = 86400
+```
+
+Point your domain at the reverse proxy, terminate TLS there, and forward `/media/` unchanged to `http://127.0.0.1:8090`. For example, place this location inside the Nginx HTTPS server block for `media.example.com`:
+
+```nginx
+location /media/ {
+    access_log off;
+    proxy_cache off;
+    proxy_pass http://127.0.0.1:8090;
+}
+```
+
+For Docker with a proxy on the same host, use `media_host_bind = "0.0.0.0"` in your config. Start the container with its port published only on host loopback and a persistent volume for downloads:
+
+```sh
+docker run -it --cap-add SYS_NICE --name mediaforge \
+  -p 127.0.0.1:8090:8090 \
+  --mount type=bind,src="$PWD/config.py",dst=/mediaforge/config.py,readonly \
+  --mount type=volume,src=mediaforge-downloads,dst=/mediaforge/hosted-media \
+  mediaforge-moded
+```
+
+Create `config.py` from the example and set your token before running that command. If the proxy runs in another container on the same Docker network, point it at `http://mediaforge:8090` and omit the host port mapping. The download directory must be writable and outside `override_temp_dir`. Keep the volume to preserve unexpired links across container replacement.
+
+Anyone with a link can download the file until it expires, including links shared outside the original Discord channel. Keep proxy caching disabled and limit access to logs that may contain download URLs. Expired files are cleaned up periodically. `way_too_big_size` caps result size, and `max_file_size` still caps incoming downloads.
+
+To verify the proxy, temporarily lower `file_upload_limit`, run a media command that produces a result above that limit, and download the file through the link in Discord. An ordinary result below the configured limit should still appear as an attachment.
+
+Run the local delivery tests with `uv run --locked python -m unittest discover -s tests`. They use the example config and a local HTTP listener.
+
+## Optional outbound integrations
+
+Leave `heartbeaturl` and `bot_list_data` unset or `None` to keep heartbeat and bot-list reporting disabled. Set `heartbeaturl` only to your own monitor. Use your own bot-list tokens if you opt into posting server counts. When migrating an existing `config.py`, review these values and replace any old `tips` or custom Discord emoji IDs with the current example values or your own.
+
+Rebuild containers created from an older image so automatic updates use the new GitHub source. [reamnet/mediaforge-moded](https://github.com/reamnet/mediaforge-moded)
 
 ## legal stuff
 

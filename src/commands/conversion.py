@@ -10,10 +10,10 @@ from discord.ext import commands
 
 import config
 import processing.ffmpeg.conversion
-import processing.ffmpeg.ensuresize
 import processing.ffmpeg.ffprobe
 import utils.discordmisc
 import utils.web
+from core.delivery import prepare_media, send_media
 from core.process import process
 from processing.common import run_parallel
 from processing.mediatype import VIDEO, AUDIO, IMAGE, GIF
@@ -100,9 +100,7 @@ class Conversion(commands.Cog, name="Conversion"):
             async with (utils.tempfiles.TempFileSession()):
                 r = await run_parallel(ytdownload, videourl, videoformat)
                 if r:
-                    r = await processing.ffmpeg.ensuresize.assurefilesize(r)
-                    if not r:
-                        return
+                    r = await prepare_media(ctx, r)
                     txt = ""
                     vcodec = await processing.ffmpeg.ffprobe.get_vcodec(r)
                     acodec = await processing.ffmpeg.ffprobe.get_acodec(r)
@@ -124,11 +122,11 @@ class Conversion(commands.Cog, name="Conversion"):
                                f"({acodec['codec_long_name']}) codec. " \
                                f"You can use `{await prefix_function(self.bot, ctx.message, True)}reencode` " \
                                f"to change the codec, though this may increase the filesize or decrease the quality."
-                    await msg.edit(content=f"{config.emojis['working']} Uploading to Discord...")
-                    await ctx.reply(txt, file=discord.File(r))
+                    await msg.edit(content=f"{config.emojis['working']} Preparing delivery...")
+                    await send_media(ctx, r, content=txt)
                 else:
-                    await ctx.reply(f"{config.emojis['warning']} No available downloads found within Discord's "
-                                    f"file upload limit.")
+                    await ctx.reply(f"{config.emojis['warning']} No available downloads found within the configured "
+                                    f"download limit.")
                 # os.remove(r)
                 await msg.delete()
         except youtube_dl.DownloadError as e:
@@ -257,7 +255,7 @@ class Conversion(commands.Cog, name="Conversion"):
 
         async def upload_url(url: str):
             try:
-                await ctx.reply(file=discord.File(await utils.web.saveurl(url)))
+                await send_media(ctx, await prepare_media(ctx, await utils.web.saveurl(url)))
             except aiohttp.ClientResponseError as e:
                 await ctx.reply(f"Failed to upload {url}: Code {e.status}: {e.message}")
 

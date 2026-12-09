@@ -7,3 +7,4 @@ config.txt
 tts/*.flitevox
 *.pyc
 rendering/images/heartlocket
+/hosted-media/

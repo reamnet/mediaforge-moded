@@ -16,9 +16,9 @@ class StatusCog(commands.Cog):
 
     @tasks.loop(seconds=60)
     async def changestatus(self):
-        if datetime.datetime.now().month == 6:  # june (pride month)
+        if datetime.datetime.now().month == 12:
             game = discord.Activity(
-                name=f"LGBTQ+ pride in {len(self.bot.guilds)} server{'' if len(self.bot.guilds) == 1 else 's'}! | "
+                name=f"Christmas movies in {len(self.bot.guilds)} server{'' if len(self.bot.guilds) == 1 else 's'} 🎄 | "
                      f"{config.default_command_prefix}help",
                 type=discord.ActivityType.watching)
         else:

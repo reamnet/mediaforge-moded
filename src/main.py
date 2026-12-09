@@ -9,6 +9,7 @@ import sys
 import traceback
 
 sys.path.insert(0, os.getcwd())
+from core.project import REPOSITORY_URL
 from utils import tempfiles
 
 try:
@@ -35,12 +36,13 @@ try:
 except ModuleNotFoundError as e:
     print("".join(traceback.format_exception(type(e), e, tb=e.__traceback__)), file=sys.stderr)
     sys.exit("MediaForge was unable to import the required libraries and files. Did you follow the self-hosting guide "
-             "on the GitHub? https://github.com/machineonamission/mediaforge#to-self-host")
+             f"on GitHub? {REPOSITORY_URL}#to-self-host-natively")
 
 # project files
 import core.database
 from utils.common import *
 from core.clogs import logger
+from core.media_host import MediaHost
 import config
 
 # cogs
@@ -62,7 +64,7 @@ from commands.other import Other
 docker = os.environ.get('AM_I_IN_A_DOCKER_CONTAINER', False)
 if not hasattr(config, "bot_token") or config.bot_token == "EXAMPLE_TOKEN":
     sys.exit("The bot token could not be found or hasn't been properly set. Be sure to follow the self-hosting "
-             "guide on GitHub. https://github.com/machineonamission/mediaforge#to-self-host")
+             f"guide on GitHub. {REPOSITORY_URL}#to-self-host-natively")
 
 # make copy of .reply() function
 discord.Message.orig_reply = discord.Message.reply
@@ -80,6 +82,8 @@ async def safe_reply(self: discord.Message, *args, **kwargs) -> discord.Message:
     # if its unrelated httpexception itll just throw again and fall to the
     # error handler hopefully
     except (discord.errors.NotFound, discord.errors.HTTPException) as e:
+        if e.status == 413 or e.code == 40005:
+            raise
         logger.debug(f"abandoning reply to {self.id} due to {get_full_class_name(e)}, "
                      f"sending message in {self.channel.id}.")
         # mention author
@@ -142,34 +146,48 @@ def init():
 
 
 class MyBot(commands.AutoShardedBot):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.media_host = MediaHost.from_config(tempfiles.temp_dir)
+
+    async def close(self):
+        try:
+            await super().close()
+        finally:
+            if self.media_host is not None:
+                await self.media_host.close()
+
     async def setup_hook(self):
         logger.debug(f"initializing cogs")
         await core.database.init_database()
-        if config.bot_list_data:
+        bot_lists = getattr(config, "bot_list_data", None) or {}
+        if any(entry.get("token") for entry in bot_lists.values()):
             logger.info("bot list data found. botblock will start when bot is ready.")
-            await bot.add_cog(DiscordListsPost(bot))
+            await self.add_cog(DiscordListsPost(self))
         else:
             logger.debug("no bot list data found")
         await asyncio.gather(
-            bot.add_cog(Caption(bot)),
-            bot.add_cog(Media(bot)),
-            bot.add_cog(Conversion(bot)),
-            bot.add_cog(Image(bot)),
-            bot.add_cog(Other(bot)),
-            bot.add_cog(Debug(bot)),
-            bot.add_cog(StatusCog(bot)),
-            bot.add_cog(ErrorHandlerCog(bot)),
-            bot.add_cog(CommandChecksCog(bot)),
-            bot.add_cog(BotEventsCog(bot)),
-            bot.add_cog(BgPot(bot)),
-            bot.add_cog(Heartbeat(bot))
+            self.add_cog(Caption(self)),
+            self.add_cog(Media(self)),
+            self.add_cog(Conversion(self)),
+            self.add_cog(Image(self)),
+            self.add_cog(Other(self)),
+            self.add_cog(Debug(self)),
+            self.add_cog(StatusCog(self)),
+            self.add_cog(ErrorHandlerCog(self)),
+            self.add_cog(CommandChecksCog(self)),
+            self.add_cog(BotEventsCog(self)),
+            self.add_cog(BgPot(self)),
         )
+        if getattr(config, "heartbeaturl", None):
+            await self.add_cog(Heartbeat(self))
+        if self.media_host is not None:
+            await self.media_host.start()
 
 
 if __name__ == "__main__":
     logger.log(25, "Hello World!")
     logger.info(f"discord.py {discord.__version__}")
-    init()
     if hasattr(config, "shard_count") and config.shard_count is not None:
         shard_count = config.shard_count
     else:
@@ -187,6 +205,7 @@ if __name__ == "__main__":
                 allowed_mentions=discord.AllowedMentions(everyone=False, users=False, roles=False, replied_user=True),
                 intents=intents)
 
+    init()
     logger.debug("running bot")
     # weird windows bug
     # if sys.platform == "win32":

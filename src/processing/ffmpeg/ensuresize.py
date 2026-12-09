@@ -153,32 +153,35 @@ async def intelligentdownsize(media, original, maxsize: int):
     raise NonBugError(f"Unable to fit {media} within {humanize.naturalsize(maxsize)}")
 
 
-async def assurefilesize(media, original=None):
+async def assurefilesize(media, original=None, *, limit=None, allow_oversize=False):
     """
     compresses files to fit within config set discord limit
 
     :param media: media to check size of
     :param original: original media to actually downsize
-    :return: filename of fixed media if it works, False if it still is too big.
+    :param limit: optional Discord attachment limit in bytes
+    :param allow_oversize: keep the media above the Discord limit for the download server
+    :return: path to media ready to deliver
     """
     if not media:
         raise ReturnedNothing(f"assurefilesize() was passed no media.")
     if not original:
         original = media
-    mt = await media.mediatype()
+    limit = config.file_upload_limit if limit is None else limit
     size = os.path.getsize(media)
     if size > config.way_too_big_size:
         raise NonBugError(f"Resulting file is {humanize.naturalsize(size)}. "
                           f"Aborting upload since resulting file is over "
                           f"{humanize.naturalsize(config.way_too_big_size)}")
-    if size < config.file_upload_limit:
+    if allow_oversize or size <= limit:
         return media
+    mt = await media.mediatype()
     if mt == VIDEO:
         # fancy ffmpeg based video thing
-        return await twopasscapvideo(original, config.file_upload_limit)
+        return await twopasscapvideo(original, limit)
     elif mt in [IMAGE, GIF]:
         # file size should be roughly proportional to # of pixels so we can work with that :3
-        return await intelligentdownsize(media, original, config.file_upload_limit)
+        return await intelligentdownsize(media, original, limit)
     else:
         raise NonBugError(f"File is too big to upload.")
 

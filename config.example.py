@@ -1,7 +1,7 @@
 # COPY THIS FILE INTO A FILE CALLED config.py AND CHANGE THE VALUES AS NEEDED.
 # discord API bot token https://discord.com/developers/applications
 bot_token = "EXAMPLE_TOKEN"
-# BotBlock tokens. see https://pypi.org/project/discordlists.py/
+# Optional BotBlock tokens for your own bot listings. see https://pypi.org/project/discordlists.py/
 bot_list_data = None
 # bot_list_data = {
 #         "examplebotlist.com": {
@@ -28,18 +28,18 @@ max_file_size = 25_000_000
 way_too_big_size = 100_000_000
 # the text to use for different messages, can be custom emojis or just any text
 emojis = {
-    "x": "<:xmark:803792052932444180>",
-    "warning": "<:wmark:803791399782580284>",
-    "question": "<:qmark:803791399615070249>",
-    "exclamation_question": "<:eqmark:803791399501168641>",
-    "2exclamation": "<:eemark:803791399710883871>",
-    "working": "<a:working:803801825605320754>",
-    "clock": "<:clockmark:803803703169515541>",
-    "one": "<:one:826643438555758622>",
-    "two": "<:two:826643438421671987>",
-    "three": "<:three:826643438723923968>",
-    "resize": "<:resize:826643438354694165>",
-    "check": "<:check:826643438652489778>"
+    "x": "❌",
+    "warning": "⚠️",
+    "question": "❓",
+    "exclamation_question": "⁉️",
+    "2exclamation": "‼️",
+    "working": "⏳",
+    "clock": "🕒",
+    "one": "1️⃣",
+    "two": "2️⃣",
+    "three": "3️⃣",
+    "resize": "↔️",
+    "check": "✅",
 }
 # up to 25 tips that can show when using $help tips. type \n for a newline
 tips = {
@@ -48,11 +48,16 @@ tips = {
     "File Formats": "MediaForge supports static image formats like PNG, animated image formats like GIF, and video "
                     "formats like MP4.",
     "Self-Hosting": "MediaForge is completely open source and anyone can host a clone "
-                    "themself!\nhttps://github.com/machineonamission/mediaforge "
+                    "themself!\nhttps://github.com/reamnet/mediaforge-moded"
 }
-# configured upload limit, in bytes, for files.
-# MediaForge has no mechanism beyond this to check file upload limit, so ensure you know what you're doing before changing it.
-file_upload_limit = 10 * 1024**2  # 10 MiB, default upload limit
+# Maximum Discord attachment size in bytes. Discord may impose a lower limit.
+file_upload_limit = 20 * 1024**2  # 20 MiB
+# Set to the public HTTPS origin of your reverse proxy to enable oversized downloads.
+media_host_url = None  # e.g. "https://media.example.com"
+media_host_bind = "127.0.0.1"  # use "0.0.0.0" inside Docker
+media_host_port = 8090
+media_host_directory = "hosted-media"  # separate from override_temp_dir
+media_host_ttl_seconds = 86400  # one day
 # configured emoji size upload limit, in bytes
 emoji_upload_limit = 256 * 1024 #  256 KiB, seems to be the default emoji limit?
 # configured sticker size upload limit, in bytes
@@ -65,7 +70,7 @@ blocked_words = []
 db_filename = "database.db"
 # default prefix for commands
 default_command_prefix = "$"
-# this url will be sent a periodic request. this is designed to be used with an uptime monitoring service
+# Optional heartbeat URL for an uptime monitor you control.
 heartbeaturl = None
 # how often (in seconds) to request the heartbeat url
 heartbeatfrequency = 60

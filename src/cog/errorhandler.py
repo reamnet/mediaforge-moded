@@ -4,7 +4,6 @@ import difflib
 import glob
 import io
 import traceback
-import urllib.parse
 
 import aiofiles.os
 import discord
@@ -15,6 +14,7 @@ import config
 import processing.common
 import utils.tempfiles
 from core.clogs import logger
+from core.project import REPOSITORY_URL
 from utils.common import now, prefix_function, get_full_class_name
 
 
@@ -149,15 +149,14 @@ class ErrorHandlerCog(commands.Cog):
             # concurrent.futures.process.BrokenProcessPool))
 
             if is_hosting_issue:
-                desc = "If this error keeps occurring, report this with the attached traceback file to the GitHub."
+                desc = "If this error keeps occurring, report it on GitHub."
             else:
-                desc = "Please report this error with the attached traceback file to the GitHub."
+                desc = "Please report this error on GitHub."
+            desc += " Review the traceback for private data before sharing."
             embed = discord.Embed(color=0xed1c24, description=desc)
             embed.add_field(name=f"{config.emojis['2exclamation']} Report Issue to GitHub",
-                            value=f"[Create New Issue](https://github.com/machineonamission/mediaforge"
-                                  f"/issues/new?labels=bug&template=bug_report.yaml&title"
-                                  f"={urllib.parse.quote(str(commanderror), safe='')[:(1024 - 191)]})\n[View Issu"
-                                  f"es](https://github.com/machineonamission/mediaforge/issues)")
+                            value=f"[Create New Issue]({REPOSITORY_URL}/issues/new?template=bug_report.yaml)\n"
+                                  f"[View Issues]({REPOSITORY_URL}/issues)")
             with io.BytesIO() as buf:
                 if ctx.interaction:
                     command = f"/{ctx.command} {ctx.kwargs}"
@@ -169,8 +168,7 @@ class ErrorHandlerCog(commands.Cog):
                 buf.seek(0)
                 if is_hosting_issue:
                     errtxt = f"{config.emojis['2exclamation']} Your command encountered an error due to limited " \
-                             f"resources on the server. If you would like to support the upkeep of MediaForge and " \
-                             f"getting a better server, support me on Ko-Fi here: <https://ko-fi.com/machineonamission>"
+                             f"resources on the server. Contact the bot operator if it keeps happening."
                 else:
                     errtxt = (f"{config.emojis['2exclamation']} `{get_full_class_name(commanderror)}: "
                               f"{errorstring}`")[:2000]

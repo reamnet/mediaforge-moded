@@ -1,14 +1,13 @@
 #!/bin/bash
 
 updategit() {
-  # remote isnt set up by default when container is set up
   echo "Updating MediaForge Code..."
   if [ ! -d ".git" ]; then
-    git init . --initial-branch=master
-    git remote add origin https://github.com/machineonamission/mediaforge.git
+    git init . --initial-branch=master || return
+    git remote add origin https://github.com/reamnet/mediaforge-moded.git || return
   fi
-  git fetch --all
-  git reset --hard origin/master
+  git fetch --no-tags https://github.com/reamnet/mediaforge-moded.git refs/heads/master &&
+    git reset --hard FETCH_HEAD
 }
 updateapt() {
   echo "Updating APT Packages..."
@@ -56,7 +55,7 @@ printf "\n\n"
 if [ "$AUTOMODE" == "ON" ]; then
   echo "We're in automode. Running MediaForge"
   if [ "$AUTOUPDATE" == "ON" ]; then
-    updategit
+    updategit || exit 1
     updateapt
     updateffmpeg
     updatevips
@@ -85,7 +84,7 @@ else
       nano config.py
       ;;
     "Update/Rebuild All And Run")
-      updategit
+      updategit || continue
       updateapt
       updateffmpeg
       updatevips

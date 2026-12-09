@@ -17,6 +17,7 @@ import utils.discordmisc
 import utils.tempfiles
 from core import database
 from core.process import process
+from core.project import REPOSITORY_URL
 from processing.mediatype import IMAGE, GIF
 from utils.common import prefix_function
 from utils.dpy import UnicodeEmojiConverter, showcog
@@ -175,18 +176,14 @@ class Other(commands.Cog, name="Other"):
     @commands.hybrid_command(aliases=["discord", "invite", "botinfo"])
     async def about(self, ctx):
         """
-        Lists important links related to MediaForge such as the official server.
+        Links to this bot's invite and the MediaForge repository.
 
         :param ctx: discord context
         """
         embed = discord.Embed(color=discord.Color(0xD262BA), title="MediaForge")
-        embed.add_field(name="Official MediaForge Discord Server", value=f"https://machineonamission.me/discord")
-        embed.add_field(name="top.gg link", value=f"https://top.gg/bot/780570413767983122")
-        embed.add_field(name="Vote for MediaForge on top.gg", value=f"https://top.gg/bot/780570413767983122/vote")
-        embed.add_field(name="Add MediaForge to your server",
-                        value=f"https://discord.com/api/oauth2/authorize?client_id=780570413767983122&permissions=3"
-                              f"79968&scope=bot")
-        embed.add_field(name="MediaForge GitHub", value=f"https://github.com/machineonamission/mediaforge")
+        invite = discord.utils.oauth_url(self.bot.application_id, permissions=discord.Permissions(379968))
+        embed.add_field(name="Add MediaForge to your server", value=invite)
+        embed.add_field(name="MediaForge GitHub", value=REPOSITORY_URL)
         await ctx.reply(embed=embed)
 
     @commands.hybrid_command(aliases=["privacypolicy"])
@@ -197,36 +194,33 @@ class Other(commands.Cog, name="Other"):
         :param ctx: discord context
         """
         embed = discord.Embed(color=discord.Color(0xD262BA), title="Privacy Policy")
-        embed.add_field(name="What MediaForge Collects",
-                        value=f"MediaForge has a sqlite database with the **sole purpose** of storing "
-                              f"guild-specific command prefixes. **All** other data is *always* deleted when it is "
-                              f"done with. MediaForge displays limited info "
-                              f"about commands being run to the console of the host machine for debugging purposes."
-                              f" This data is not stored either.")
-        embed.add_field(name="Contact about data", value=f"There really isn't anything to contact me about since "
-                                                         f"MediaForge doesn't have any form of long term data "
-                                                         f"storage, but you can join the MediaForge discord "
-                                                         f"server (https://machineonamission.me/discord) or raise an "
-                                                         f"issue on the GitHub ("
-                                                         f"https://github.com/machineonamission/mediaforge).")
+        embed.add_field(name="What MediaForge Stores",
+                        value="MediaForge stores server prefixes and bans in SQLite and logs command activity "
+                              "on the host. When hosted downloads are enabled, oversized results are kept "
+                              "until they expire and can be downloaded by anyone with the link.")
+        embed.add_field(name="Contact about data", value="Contact the operator of this bot instance.")
+        embed.add_field(name="Privacy policy", value=f"{REPOSITORY_URL}/blob/master/media/external/privacy_policy.md")
         await ctx.reply(embed=embed)
 
     @commands.hybrid_command(aliases=["github", "git"])
     async def version(self, ctx):
         """
-        Shows information on how this copy of MediaForge compares to the latest code on github.
-        https://github.com/machineonamission/mediaforge
-        This command returns the output of `git status`.
+        Compares this checkout to the MediaForge repository on GitHub.
 
         :param ctx: discord context
         """
-        await processing.run_command.run_command("git", "fetch")
-        status = await processing.run_command.run_command("git", "status")
-        with io.StringIO() as buf:
-            buf.write(status)
-            buf.seek(0)
-            await ctx.reply("Output of `git status` (the differences between this copy of MediaForge and the latest"
-                            " code on GitHub)", file=discord.File(buf, filename="gitstatus.txt"))
+        run = processing.run_command.run_command
+        try:
+            await run("git", "rev-parse", "--is-inside-work-tree")
+        except processing.run_command.CMDError:
+            await ctx.reply(f"Git checkout information is unavailable in this installation. {REPOSITORY_URL}")
+            return
+        await run("git", "fetch", "--no-tags", REPOSITORY_URL, "refs/heads/master")
+        ahead, behind = (await run("git", "rev-list", "--left-right", "--count", "HEAD...FETCH_HEAD")).split()
+        status = await run("git", "status")
+        with io.BytesIO(status.encode()) as buf:
+            await ctx.reply(f"This checkout is {ahead} commit(s) ahead and {behind} behind GitHub master.",
+                            file=discord.File(buf, filename="gitstatus.txt"))
 
     @commands.hybrid_command(aliases=["ffmpeginfo"])
     async def ffmpegversion(self, ctx):
@@ -395,31 +389,12 @@ class Other(commands.Cog, name="Other"):
     @commands.hybrid_command()
     async def feedback(self, ctx):
         """
-        Give feedatabase.dback for the bot.
-        This sends various links from the github repo for reporting issues or asking questions.
+        Links to the GitHub issue tracker for bugs, questions, and suggestions.
 
         :param ctx: discord context
         """
-        embed = discord.Embed(title="Feedback",
-                              description="Feedback is best given via the GitHub repo, various "
-                                          "links are provided below.",
-                              color=discord.Color(0xD262BA))
-        embed.add_field(name="Report a bug",
-                        value="To report a bug, make an issue at\nhttps://github.com/machineonamission/mediaforge/issues",
-                        inline=False)
-        embed.add_field(name="Ask a question", value="Have a question? Use the Q&A Discussion "
-                                                     "page.\nhttps://github.com/machineonamission/mediaforge/discussions/c"
-                                                     "ategories/q-a", inline=False)
-        embed.add_field(name="Give an idea",
-                        value="Have an idea or suggestion? Use the Ideas Discussion page.\nhtt"
-                              "ps://github.com/machineonamission/mediaforge/discussions/categories/id"
-                              "eas", inline=False)
-        embed.add_field(name="Something else?",
-                        value="Anything is welcome in the discussion page!\nhttps://github."
-                              "com/machineonamission/mediaforge/discussions", inline=False)
-        embed.add_field(name="Why GitHub?",
-                        value="Using GitHub for feedback makes it much easier to organize any i"
-                              "ssues and to implement them into the bot's code.")
+        embed = discord.Embed(title="Feedback", color=discord.Color(0xD262BA))
+        embed.add_field(name="Open a GitHub issue", value=f"{REPOSITORY_URL}/issues", inline=False)
         await ctx.reply(embed=embed)
 
     @commands.hybrid_command()

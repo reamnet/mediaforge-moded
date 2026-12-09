@@ -14,7 +14,6 @@ body:
     attributes:
       label: Your Discord ID
       description: you can get this by enabling developer mode, right-clicking on yourself, and clicking "copy ID". this is NOT your 4 digit discriminator and will likely be 18-22 digits long.
-      placeholder: "780570413767983122"
     validations:
       required: true
   - type: textarea
