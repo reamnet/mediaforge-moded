@@ -196,8 +196,9 @@ class Other(commands.Cog, name="Other"):
         embed = discord.Embed(color=discord.Color(0xD262BA), title="Privacy Policy")
         embed.add_field(name="What MediaForge Stores",
                         value="MediaForge stores server prefixes and bans in SQLite and logs command activity "
-                              "on the host. When hosted downloads are enabled, oversized results are kept "
-                              "until they expire and can be downloaded by anyone with the link.")
+                              "on the host. When hosted downloads are enabled, files remain available to anyone "
+                              "with the link until the operator removes them. The host keeps a private audit "
+                              "log with the requester, server, channel, file, and upload time.")
         embed.add_field(name="Contact about data", value="Contact the operator of this bot instance.")
         embed.add_field(name="Privacy policy", value=f"{REPOSITORY_URL}/blob/master/media/external/privacy_policy.md")
         await ctx.reply(embed=embed)

@@ -57,7 +57,7 @@ media_host_url = None  # e.g. "https://media.example.com"
 media_host_bind = "127.0.0.1"  # use "0.0.0.0" inside Docker
 media_host_port = 8090
 media_host_directory = "hosted-media"  # separate from override_temp_dir
-media_host_ttl_seconds = 86400  # one day
+media_host_log_directory = "hosted-media-logs"  # private and separate from the media and temp directories
 # configured emoji size upload limit, in bytes
 emoji_upload_limit = 256 * 1024 #  256 KiB, seems to be the default emoji limit?
 # configured sticker size upload limit, in bytes

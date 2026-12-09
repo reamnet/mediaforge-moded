@@ -17,8 +17,10 @@ When requested by a command, MediaForge searches the channel for media, download
 cleans up those temporary files after processing.
 
 If the operator enables hosted downloads, oversized results are copied to a separate directory on the host.
-Anyone with a download link can retrieve the result until it expires. The operator controls retention and any
-reverse proxy logging. Hosted downloads are disabled by default.
+Anyone with a download link can retrieve the result until the operator removes it. The bot keeps a private
+audit log with the upload time, filename, and Discord user, server, channel, and command. Hosted files and
+their audit entries are retained indefinitely unless the operator removes them. Hosted downloads are disabled
+by default.
 
 ## Self-hosted instances
 

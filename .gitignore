@@ -8,3 +8,4 @@ tts/*.flitevox
 *.pyc
 rendering/images/heartlocket
 /hosted-media/
+/hosted-media-logs/

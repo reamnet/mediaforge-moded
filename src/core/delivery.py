@@ -37,7 +37,8 @@ async def send_media(ctx, file, *, content="", message=None, filename=None, spoi
             if not host or (exc.status != 413 and exc.code != 40005):
                 raise
 
-    url = await host.publish(file, filename, spoiler)
+    url = await host.publish(file, filename, spoiler, author=ctx.author, guild=ctx.guild, channel=ctx.channel,
+                             command=ctx.command.qualified_name if ctx.command else None)
     link = f"<{url}>"
     if spoiler or (filename or Path(file).name).startswith("SPOILER_"):
         link = f"||{link}||"

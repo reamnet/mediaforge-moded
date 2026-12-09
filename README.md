@@ -200,7 +200,7 @@ media_host_url = "https://media.example.com"
 media_host_bind = "127.0.0.1"
 media_host_port = 8090
 media_host_directory = "hosted-media"
-media_host_ttl_seconds = 86400
+media_host_log_directory = "hosted-media-logs"
 ```
 
 Point your domain at the reverse proxy, terminate TLS there, and forward `/media/` unchanged to `http://127.0.0.1:8090`. For example, place this location inside the Nginx HTTPS server block for `media.example.com`:
@@ -213,19 +213,22 @@ location /media/ {
 }
 ```
 
-For Docker with a proxy on the same host, use `media_host_bind = "0.0.0.0"` in your config. Start the container with its port published only on host loopback and a persistent volume for downloads:
+For Docker with a proxy on the same host, use `media_host_bind = "0.0.0.0"` in your config. Publish the port on host loopback and mount separate persistent volumes for downloads and audit logs.
 
 ```sh
 docker run -it --cap-add SYS_NICE --name mediaforge \
   -p 127.0.0.1:8090:8090 \
   --mount type=bind,src="$PWD/config.py",dst=/mediaforge/config.py,readonly \
   --mount type=volume,src=mediaforge-downloads,dst=/mediaforge/hosted-media \
+  --mount type=volume,src=mediaforge-download-logs,dst=/mediaforge/hosted-media-logs \
   mediaforge-moded
 ```
 
-Create `config.py` from the example and set your token before running that command. If the proxy runs in another container on the same Docker network, point it at `http://mediaforge:8090` and omit the host port mapping. The download directory must be writable and outside `override_temp_dir`. Keep the volume to preserve unexpired links across container replacement.
+Create `config.py` from the example and set your token before running that command. If the proxy runs in another container on the same Docker network, point it at `http://mediaforge:8090` and omit the host port mapping. Keep both writable storage directories separate from each other and the bot's temporary directory. Keep both volumes across container replacements.
 
-Anyone with a link can download the file until it expires, including links shared outside the original Discord channel. Keep proxy caching disabled and limit access to logs that may contain download URLs. Expired files are cleaned up periodically. `way_too_big_size` caps result size, and `max_file_size` still caps incoming downloads.
+Anyone with a link can download the file until you manually remove it, even outside the original Discord channel. If upgrading, remove the obsolete `media_host_ttl_seconds` setting. Files still on disk keep their existing URLs. Keep proxy caching disabled. `way_too_big_size` caps result size and `max_file_size` caps incoming downloads.
+
+Each new hosted file adds one JSON line to `hosted-media-logs/uploads.jsonl` by default. The entry records the UTC upload time, filename, size, media ID, Discord user, server, channel, and command. Server fields are empty for DMs. The bot keeps the audit log indefinitely and does not serve it over HTTP. Older files have no backfilled audit entries.
 
 To verify the proxy, temporarily lower `file_upload_limit`, run a media command that produces a result above that limit, and download the file through the link in Discord. An ordinary result below the configured limit should still appear as an attachment.
 
