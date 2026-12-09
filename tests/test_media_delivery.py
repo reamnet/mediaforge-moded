@@ -243,3 +243,31 @@ class VideoCommandTests(unittest.IsolatedAsyncioTestCase):
         with patch("asyncio.BaseEventLoop.getaddrinfo", AsyncMock(return_value=dns_answer)), \
                 self.assertRaises(NonBugError):
             await PublicResolver().resolve("example.com", 80)
+
+
+class StreamedInputTests(unittest.IsolatedAsyncioTestCase):
+    async def test_chunked_input_enforces_limit_without_content_length(self):
+        from aiohttp import web
+        from utils import tempfiles
+        from utils.web import saveurl
+
+        async def chunked(request):
+            response = web.StreamResponse()
+            await response.prepare(request)
+            await response.write(b"abc")
+            await response.write(b"def")
+            return response
+
+        app = web.Application()
+        app.router.add_get("/clip.mp4", chunked)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        self.addAsyncCleanup(runner.cleanup)
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        url = f"http://127.0.0.1:{runner.addresses[0][1]}/clip.mp4"
+        with tempfile.TemporaryDirectory() as directory, patch.object(tempfiles, "temp_dir", directory):
+            async with tempfiles.TempFileSession():
+                with patch("config.max_file_size", 6):
+                    self.assertEqual(Path(await saveurl(url)).read_bytes(), b"abcdef")
+                with patch("config.max_file_size", 5), self.assertRaises(NonBugError):
+                    await saveurl(url)

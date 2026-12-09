@@ -22,7 +22,7 @@ min_size = 100
 # maximum height/width that media will be downsized to if above
 max_size = 2000
 # maximum size, in bytes, to download. see https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Length
-max_file_size = 25_000_000
+max_file_size = 2_048_000_000  # 2,048 MB
 video_workers = 2  # combined GIF, metadata, and downloader jobs
 video_job_timeout = 300  # overall video job time limit, in seconds
 video_allowed_guild_ids = []  # empty permits any guild or DM
@@ -31,7 +31,7 @@ ytdlp_update_directory = None  # writable persistent directory enables daily sta
 bot_host_name = None  # defaults to the runtime hostname
 # maximum file size, in bytes, that a file can be. if resulting file is bigger than this, mediaforge instantly gives
 # up and does not try to upload nor resize the file.
-way_too_big_size = 100_000_000
+way_too_big_size = 2_048_000_000  # 2,048 MB
 # the text to use for different messages, can be custom emojis or just any text
 emojis = {
     "x": "❌",
@@ -91,7 +91,7 @@ shard_count = None
 # maximum number of frames an input video can have, will be trimmed if it's too long
 max_frames = 1024
 # maximum temp file size from FFmpeg. reduce if ffmpeg eats into your disk/memory too much, increase if youre able
-max_temp_file_size = "1G"
+max_temp_file_size = "2048M"
 # cap FPS for sanity
 max_fps = 100
 # intermediate codecs that files are saved to between ffmpeg calls, i wouldn't touch these but depending on cpu/ssd
