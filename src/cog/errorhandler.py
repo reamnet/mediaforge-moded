@@ -25,6 +25,8 @@ class ErrorHandlerCog(commands.Cog):
 
     @commands.Cog.listener()
     async def on_command_error(self, ctx: commands.Context, commanderror: commands.CommandError):
+        if getattr(ctx, "error_handled", False):
+            return
         async def dmauthor(*args, **kwargs):
             try:
                 return await ctx.reply(*args, **kwargs)

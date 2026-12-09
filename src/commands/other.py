@@ -190,7 +190,11 @@ class Other(commands.Cog, name="Other"):
         :param ctx: discord context
         """
         embed = discord.Embed(color=discord.Color(0xD262BA), title="MediaForge")
-        invite = discord.utils.oauth_url(self.bot.application_id, permissions=discord.Permissions(379968))
+        permissions = discord.Permissions(379968)
+        if self.bot.get_cog("Music"):
+            permissions.update(connect=True, speak=True)
+            embed.add_field(name="Music", value="Use /play or the music commands in the bot's help.")
+        invite = discord.utils.oauth_url(self.bot.application_id, permissions=permissions)
         embed.add_field(name="Add MediaForge to your server", value=invite)
         embed.add_field(name="MediaForge GitHub", value=REPOSITORY_URL)
         await ctx.reply(embed=embed)

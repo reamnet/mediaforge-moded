@@ -1,0 +1,71 @@
+name: mediaforge-music
+services:
+  mediaforge:
+    image: "${MEDIAFORGE_IMAGE:-ghcr.io/reamnet/mediaforge-moded:master}"
+    build: .
+    restart: unless-stopped
+    init: true
+    depends_on:
+      lavalink:
+        condition: service_healthy
+    environment:
+      AUTOMODE: "ON"
+      MUSIC_LAVALINK_URL: "${MUSIC_LAVALINK_URL:-http://lavalink:2333}"
+      MUSIC_LAVALINK_PASSWORD: "${MUSIC_LAVALINK_PASSWORD:?Set MUSIC_LAVALINK_PASSWORD in .env.music}"
+      MUSIC_BGUTIL_URL: "${MUSIC_BGUTIL_URL-http://bgutil-provider:4416}"
+      SPOTIFY_ENABLED: "${SPOTIFY_ENABLED:-false}"
+    volumes:
+      - type: bind
+        source: ./config.py
+        target: /mediaforge/config.py
+        read_only: true
+        bind:
+          create_host_path: false
+      - downloads:/mediaforge/hosted-media
+      - upload-logs:/mediaforge/hosted-media-logs
+      - state:/mediaforge/state
+    ports:
+      - "127.0.0.1:8090:8090"
+
+  lavalink:
+    image: "${MUSIC_LAVALINK_IMAGE:-ghcr.io/lavalink-devs/lavalink:4}"
+    restart: unless-stopped
+    environment:
+      LAVALINK_PASSWORD: "${MUSIC_LAVALINK_PASSWORD:?Set MUSIC_LAVALINK_PASSWORD in .env.music}"
+      SPOTIFY_ENABLED: "${SPOTIFY_ENABLED:-false}"
+      SPOTIFY_CLIENT_ID: "${SPOTIFY_CLIENT_ID:-}"
+      SPOTIFY_CLIENT_SECRET: "${SPOTIFY_CLIENT_SECRET:-}"
+    volumes:
+      - ./docker/music/application.yml:/opt/Lavalink/application.yml:ro
+      - type: bind
+        source: "${MUSIC_PLUGIN_DIRECTORY:-./.music-plugins/default}"
+        target: /opt/Lavalink/plugins
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test:
+        - CMD
+        - /bin/bash
+        - -ec
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/2333
+          printf 'GET /v4/info HTTP/1.1\r\nHost: localhost\r\nAuthorization: %s\r\nConnection: close\r\n\r\n' "$$LAVALINK_PASSWORD" >&3
+          read -r status <&3
+          [[ "$$status" == "HTTP/1.1 200 "* ]]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 20s
+
+  bgutil-provider:
+    image: "${MUSIC_BGUTIL_IMAGE:-brainicism/bgutil-ytdlp-pot-provider:latest}"
+    restart: unless-stopped
+    init: true
+
+volumes:
+  downloads:
+    name: ${MEDIAFORGE_DOWNLOAD_VOLUME:-mediaforge-downloads}
+  upload-logs:
+    name: ${MEDIAFORGE_LOG_VOLUME:-mediaforge-download-logs}
+  state:

@@ -9,3 +9,10 @@ tts/*.flitevox
 rendering/images/heartlocket
 /hosted-media/
 /hosted-media-logs/
+
+/.env.music
+/.music-versions.env
+/.music-versions.*
+/.music-update.lock
+
+.music-plugins/

@@ -100,3 +100,21 @@ temp_vcodec = "utvideo"
 temp_vpixfmt = "rgba"
 temp_acodec = "pcm_s16le"
 temp_vipscodec = "tiff"
+
+# Discord music uses the same bot token. Set a Lavalink origin and password for native/external use.
+# compose.music.yaml provides the internal node and supplies both values automatically.
+music_lavalink_url = None  # "https://lavalink.example.com" or "http://127.0.0.1:2333"
+music_lavalink_password = None
+music_public_nodes = False  # opt in to using public TLS nodes when the configured node is unavailable
+music_public_node_hosts = []  # optional allowed hostnames or *.example.com patterns
+music_pot_provider_url = None  # optional bgutil provider origin for your Lavalink node
+music_spotify_enabled = False  # enable Spotify on Lavalink as well
+music_language = "en"  # en, es, it, tr, pt-BR
+music_allowed_role_ids = []  # optional Discord role IDs permitted to control music
+music_default_volume = 80
+music_autoplay_default = False
+music_autoplay_count = 25
+music_search_platform = "ytmsearch"
+music_queue_limit = 500
+music_idle_seconds = 30
+music_empty_channel_seconds = 60

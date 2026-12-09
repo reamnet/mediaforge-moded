@@ -1,0 +1,9 @@
+[Unit]
+Description=Check for MediaForge music updates at boot and weekly
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=7d
+
+[Install]
+WantedBy=timers.target

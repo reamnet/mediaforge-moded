@@ -284,6 +284,59 @@ services:
 
 Keep both Compose arguments for future restarts. Before retiring either original Discord application, open existing GIF and watch-page links through their public domains, test video seeking, and try a fresh attachment, right-click GIF, direct URL, and hosted video in Discord with the MediaForge account.
 
+## Discord music with Lavalink
+
+MediaForge includes BeatDock-style music playback on the same Discord bot account. Set it up with the bundled Lavalink node or enter the address of an external node in your existing `config.py`. Give the bot **Connect** and **Speak** in voice channels and **Send Messages** and **Embed Links** in the command channel. Enable **Message Content Intent** for prefix commands. After deployment, use the bot owner's `$sync` to register the new slash commands.
+
+| Slash | Regular command | Behavior |
+| --- | --- | --- |
+| `/play` | `$play song or URL` | Play a track or playlist. Use `next:True` or append `--next true` to move it to the front. |
+| `/search` | `$search song or URL` | Browse results and select a track. |
+| `/pause`, `/skip`, `/back`, `/stop` | `$pause`, `$skip`, `$back`, `$stop` | Pause or resume, change tracks, or stop and disconnect. |
+| `/queue`, `/shuffle`, `/clear` | `$queue`, `$shuffle`, `$clear` | Browse the queue, jump to a track, shuffle, or clear. |
+| `/autoplay` | `$autoplay` | Queue related music when the current queue ends. |
+| `/music loop` | `$music loop` | Cycle between off, track, and queue repeat. |
+| `/music volume` | `$music volume 60` | Set music volume from 1 to 100. |
+| `/filter`, `/nowplaying`, `/lyrics` | `$filter`, `$nowplaying`, `$lyrics` | Audio effects and EQ presets, track controls, and LRCLIB lyrics. |
+| `/invite`, `/music about` | `$invite`, `$music about` | Invite with voice permissions and check Lavalink status. |
+
+Music playback supports YouTube and YouTube Music, SoundCloud, Bandcamp, Twitch, Vimeo, and optional Spotify via the Lavalink plugins. Role restrictions, idle disconnects, autoplay, default volume, and playback response language are configurable in `config.example.py`. Search, queue, filter, and track messages offer Discord controls with the same voice-channel and role checks as commands.
+
+### Bundled Docker node
+
+Keep your current `config.py` or copy `config.example.py` and set `bot_token`. The Compose deployment starts the bundled Lavalink and YouTube token provider on the private Compose network. It supplies the Lavalink address and password to MediaForge. It publishes only the optional media HTTP port on loopback. If you already mount media elsewhere, set `MEDIAFORGE_DOWNLOAD_VOLUME` and `MEDIAFORGE_LOG_VOLUME` to the existing Docker volume names or adapt the mounts before switching. For persistent bot database settings, set `db_filename = "/mediaforge/state/database.db"` and copy your current database there before switching.
+
+```sh
+cp docker/music/env.example .env.music
+chmod 600 .env.music
+openssl rand -hex 24
+# Put the generated value in MUSIC_LAVALINK_PASSWORD in .env.music.
+./docker/music/update.sh
+```
+
+To build MediaForge from your checkout, run `docker compose --env-file .env.music -f compose.music.yaml build mediaforge` before running the updater. Enable Spotify by setting `SPOTIFY_ENABLED=true` and providing your own Spotify app ID and secret in `.env.music`. The Lavalink node resolves Spotify metadata through its playback providers. MediaForge refreshes the YouTube provider token after a node reconnect and every 30 minutes when the bundled provider is configured.
+
+### Boot and weekly dependency updates
+
+On a Linux Docker host with systemd, run the updater once and enable the timer. The updater fetches the latest stable Lavalink 4, YouTube plugin and LavaSrc releases, and the current bgutil image. It waits for the new Lavalink API to respond before recording the new versions and restores the previous versions if the update fails its health check. Node updates can interrupt playback while MediaForge reconnects. The updater downloads the plugin jars on the host and verifies their SHA-256 checksums. It uses Docker Compose, `curl`, Python 3, `sha256sum`, and `flock`. The example service assumes the checkout is at `/opt/mediaforge`. Edit `WorkingDirectory` and `ExecStart` in the service if you use another location.
+
+```sh
+sudo install -m 644 docker/music/mediaforge-music-update.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now mediaforge-music-update.timer
+sudo systemctl start mediaforge-music-update.service
+```
+
+The timer checks after each host boot and every seven days. On another Docker host, schedule `docker/music/update.sh` at boot and weekly with its scheduler. For manual Compose operations after the updater runs, add `--env-file .music-versions.env` after `--env-file .env.music` to keep using the currently selected versions.
+
+### External or public node
+
+With your existing MediaForge deployment, set `music_lavalink_url` to the external Lavalink 4 origin, for example `https://lavalink.example.com`, and set `music_lavalink_password`. The equivalent variables are `MUSIC_LAVALINK_URL` and `MUSIC_LAVALINK_PASSWORD`. Use a recent Lavalink 4 build with Discord voice support and install the plugins for the sources you want. The operator of the external node controls its updates. To use an external node with the supplied Compose file, set both values in `.env.music` and add `MUSIC_BGUTIL_URL=` unless you run a separate provider. Then start MediaForge with `up -d --no-deps mediaforge`. Leave the bundled dependency timer disabled for that deployment.
+
+Set `music_public_nodes = True` to opt into automatic discovery of public TLS Lavalink nodes. Optionally use `music_public_node_hosts` to limit discovery to trusted hosts. Public operators receive the search terms and Discord voice connection details needed for playback.
+
+Music behavior and translations were adapted from BeatDock. [BeatDock](https://github.com/albertgmz/BeatDock)
+
 ## Optional outbound integrations
 
 Leave `heartbeaturl` and `bot_list_data` unset or `None` to keep heartbeat and bot-list reporting disabled. Set `heartbeaturl` only to your own monitor. Use your own bot-list tokens if you opt into posting server counts. When migrating an existing `config.py`, review these values and replace any old `tips` or custom Discord emoji IDs with the current example values or your own.

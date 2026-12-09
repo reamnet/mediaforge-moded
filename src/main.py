@@ -59,6 +59,7 @@ from commands.conversion import Conversion
 from commands.debug import Debug
 from commands.image import Image
 from commands.media import Media
+from commands.music import Music, MusicSettings
 from commands.other import Other
 
 docker = os.environ.get('AM_I_IN_A_DOCKER_CONTAINER', False)
@@ -188,6 +189,8 @@ class MyBot(commands.AutoShardedBot):
             self.add_cog(BotEventsCog(self)),
             self.add_cog(BgPot(self)),
         )
+        if music_settings := MusicSettings.from_config():
+            await self.add_cog(Music(self, music_settings))
         if getattr(config, "heartbeaturl", None):
             await self.add_cog(Heartbeat(self))
         if self.media_host is not None:

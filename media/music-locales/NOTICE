@@ -1,0 +1,5 @@
+Music command translations adapted from BeatDock (Apache License 2.0).
+Upstream project by Lázaro and BeatDock contributors.
+https://github.com/albertgmz/BeatDock
+Source revision: 091a6eb9c9e4aa3a6da271f04396cf0312c49a06
+MediaForge distributes a subset of the original localization files and uses them in its Python integration.

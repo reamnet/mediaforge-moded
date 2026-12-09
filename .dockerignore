@@ -6,3 +6,9 @@ discord.log
 hosted-media/
 hosted-media-logs/
 **/__pycache__/
+
+.env.music
+.music-versions.*
+.music-update.lock
+
+.music-plugins/
