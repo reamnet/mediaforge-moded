@@ -59,6 +59,7 @@ class PublicResolver(aiohttp.abc.AbstractResolver):
 
 
 async def save_public_video(value):
+    """Save a direct video, returning None for pages or streams that need extraction."""
     timeout = getattr(config, "video_job_timeout", 300)
     try:
         async with asyncio.timeout(timeout), aiohttp.ClientSession(
@@ -73,11 +74,17 @@ async def save_public_video(value):
                     if response.status in {301, 302, 303, 307, 308} and location:
                         url = public_http_url(response.url.join(URL(location)))
                         continue
+                    if response.status in {401, 403}:
+                        return None
                     if response.status != 200:
                         raise NonBugError(f"The video host returned HTTP {response.status}.")
-                    if (response.content_type in {"text/html", "application/json"}
-                            or response.headers.get("Content-Encoding", "identity").lower() != "identity"):
-                        raise NonBugError("Use a direct video file URL.")
+                    if response.content_type in {
+                        "text/html", "application/xhtml+xml", "application/json", "application/dash+xml",
+                        "application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl",
+                    }:
+                        return None
+                    if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+                        raise NonBugError("The video host returned an unsupported content encoding.")
                     if (response.content_length or 0) > config.max_file_size:
                         raise NonBugError("This video exceeds the configured input size limit.")
                     path = reserve_tempfile("video")
@@ -91,6 +98,8 @@ async def save_public_video(value):
                     if not received:
                         raise NonBugError("The video host returned an empty file.")
                     mime = await asyncio.to_thread(trymagic.from_file, path, mime=True) or ""
+                    if mime == "text/html":
+                        return None
                     if not (mime.startswith("video/") or mime == "application/ogg"):
                         raise NonBugError("The downloaded file is not a recognized video container.")
                     return path

@@ -9,7 +9,7 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -27,6 +27,7 @@ from core.delivery import prepare_media, send_media
 from core.media_host import MediaHost
 from processing.common import NonBugError
 from processing.mediatype import VIDEO
+from utils.common import prefix_function
 from utils.public_video import PublicResolver, public_http_url
 
 
@@ -209,6 +210,78 @@ class MediaDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class VideoCommandTests(unittest.IsolatedAsyncioTestCase):
+    async def test_gif_prefixes_use_previous_link_at_medium_by_default(self):
+        bot = SimpleNamespace(user=SimpleNamespace(id=1))
+        cog = Conversion(bot)
+        cog.convert_gif = AsyncMock()
+        url = "https://example.com/watch?v=42"
+        previous = SimpleNamespace(attachments=[], content=f"Watch <{url}>")
+
+        async def history(*, limit, before):
+            self.assertEqual(limit, 1)
+            self.assertIs(before, message)
+            yield previous
+
+        for prefix in ("!", "$"):
+            with self.subTest(prefix=prefix), patch.object(config, "video_legacy_prefixes", False), \
+                    patch.object(config, "default_command_prefix", "~"):
+                message = SimpleNamespace(content=prefix + "gif", guild=None, reference=None, attachments=[], embeds=[])
+                ctx = SimpleNamespace(message=message, guild=None, channel=SimpleNamespace(history=history))
+                self.assertIn(prefix, await prefix_function(bot, message))
+                await cog.gif.callback(cog, ctx)
+                cog.convert_gif.assert_awaited_once_with(ctx, None, quality="medium", url=url)
+                cog.convert_gif.reset_mock()
+
+    async def test_gif_prefers_attached_video_then_same_channel_reply(self):
+        attachment = Mock(spec=discord.Attachment, content_type="video/mp4", filename="clip.mp4")
+        message = SimpleNamespace(content="$gif", attachments=[attachment], reference=SimpleNamespace(
+            channel_id=1, message_id=2), embeds=[])
+        reply = SimpleNamespace(attachments=[], content="https://example.com/watch")
+        channel = SimpleNamespace(id=1, fetch_message=AsyncMock(return_value=reply))
+        ctx = SimpleNamespace(message=message, channel=channel, guild=None)
+        cog = Conversion(None)
+        cog.convert_gif = AsyncMock()
+        await cog.gif.callback(cog, ctx)
+        cog.convert_gif.assert_awaited_once_with(ctx, attachment, quality="medium")
+        channel.fetch_message.assert_not_awaited()
+        message.attachments.clear()
+        await cog.gif.callback(cog, ctx, options="original")
+        channel.fetch_message.assert_awaited_once_with(2)
+        cog.convert_gif.assert_awaited_with(ctx, None, quality="original", url=reply.content)
+
+    async def test_gif_stops_at_previous_message_without_video(self):
+        async def history(**kwargs):
+            yield SimpleNamespace(attachments=[], content="no video", embeds=[])
+            self.fail("GIF lookup went past the immediately preceding message")
+
+        message = SimpleNamespace(content="!gif", attachments=[], reference=None, embeds=[])
+        ctx = SimpleNamespace(message=message, channel=SimpleNamespace(history=history), guild=None)
+        cog = Conversion(None)
+        with self.assertRaises(NonBugError):
+            await cog.gif.callback(cog, ctx)
+
+    async def test_gif_direct_video_and_download_errors_never_retry_with_ytdlp(self):
+        cog = Conversion(None)
+        cog.downloader.download = AsyncMock()
+        url = "https://example.com/video.mp4"
+        with patch("commands.conversion.save_public_video", side_effect=["file.mp4", NonBugError("too large")]):
+            self.assertEqual(await cog.download_gif_video(url), "file.mp4")
+            with self.assertRaisesRegex(NonBugError, "too large"):
+                await cog.download_gif_video(url)
+        cog.downloader.download.assert_not_awaited()
+
+    async def test_gif_extracts_web_page_with_existing_downloader(self):
+        cog = Conversion(None)
+        cog.check_video_source = AsyncMock()
+        cog.downloader.download = AsyncMock(return_value=("file.mp4", "Video title"))
+        url = "https://example.com/watch?v=42"
+        response = SimpleNamespace(status=200, headers={}, content_type="text/html")
+        with patch("aiohttp.ClientSession.get") as get:
+            get.return_value.__aenter__.return_value = response
+            self.assertEqual(await cog.download_gif_video(url), "file.mp4")
+        cog.check_video_source.assert_awaited_once_with(url)
+        cog.downloader.download.assert_awaited_once_with(url, "video")
+
     async def test_legacy_gif_accepts_options_in_any_order(self):
         ctx = SimpleNamespace(message=SimpleNamespace(attachments=[]))
         cog = Conversion(None)

@@ -4,6 +4,7 @@ import typing
 from collections import OrderedDict
 from contextlib import asynccontextmanager, suppress
 from copy import copy
+from functools import partial
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -28,7 +29,7 @@ from processing.ytdlp import VideoDownloader
 from utils import scandiscord
 from utils.common import prefix_function
 from utils.dpy import UnicodeEmojisConverter
-from utils.public_video import PublicResolver, public_http_url
+from utils.public_video import PublicResolver, public_http_url, save_public_video
 from utils.tempfiles import reserve_tempfile, GifvUrl
 
 
@@ -92,7 +93,7 @@ class Conversion(commands.Cog, name="Conversion"):
     async def convert_message_to_gif(self, interaction: discord.Interaction, message: discord.Message):
         await self.convert_interaction_gif(interaction, scandiscord.video_attachment(message), require_attachment=True)
 
-    @app_commands.command(name="gif", description="Convert an attached video or direct video URL to a GIF.")
+    @app_commands.command(name="gif", description="Convert an attached video or video URL to a GIF.")
     @app_commands.describe(start="Start time in seconds", duration="Clip length in seconds")
     async def slash_gif(self, interaction: discord.Interaction, video: discord.Attachment | None = None,
                         url: str | None = None,
@@ -119,17 +120,26 @@ class Conversion(commands.Cog, name="Conversion"):
         except Exception as exc:
             self.bot.dispatch("command_error", ctx, commands.CommandInvokeError(exc))
 
+    async def download_gif_video(self, url):
+        direct = await save_public_video(url)
+        if direct is not None:
+            return direct
+        await self.check_video_source(url)
+        video, _ = await self.downloader.download(url, "video")
+        return video
+
     async def convert_gif(self, ctx, video=None, quality=None, start=0, duration=None, url=None):
         if video is not None and url:
-            raise NonBugError("Choose either a video attachment or a direct URL.")
+            raise NonBugError("Choose either a video attachment or a URL.")
+        loader = partial(self.download_gif_video, url) if url else None
         async with self.video_slot(ctx):
             if quality is None and not start and duration is None:
                 await process(ctx, processing.ffmpeg.conversion.videotogif, [[VIDEO]], slashfiles=video,
-                              public_video_url=url, host_on_missing_permission=True, report_clip=True)
+                              video_loader=loader, host_on_missing_permission=True, report_clip=True)
                 return
             await process(ctx, processing.ffmpeg.conversion.video_clip_to_gif, [[VIDEO]],
                           quality or "medium", start, duration, slashfiles=video, resize=False,
-                          public_video_url=url, host_on_missing_permission=True, report_clip=True)
+                          video_loader=loader, host_on_missing_permission=True, report_clip=True)
 
     @commands.hybrid_command(aliases=["filename", "name", "setname"])
     async def rename(self, ctx, filename: str, media: discord.Attachment | None = None):
@@ -267,7 +277,7 @@ class Conversion(commands.Cog, name="Conversion"):
         :param quality: GIF quality preset. Omit to use MediaForge's standard conversion.
         :param start: Start time in seconds.
         :param duration: Clip length in seconds.
-        :param url: Public direct link to a video file.
+        :param url: Public video file or page supported by yt-dlp.
         """
         await self.convert_gif(ctx, video, quality or ("medium" if url else None), start, duration, url)
 
@@ -286,7 +296,7 @@ class Conversion(commands.Cog, name="Conversion"):
                     value = token.strip("<>")
                     if value.casefold() in presets:
                         key = "quality"
-                    elif value.startswith(("http://", "https://")):
+                    elif value.lower().startswith(("http://", "https://")):
                         key = "url"
                     else:
                         key = "duration" if "start" in parsed else "start"
@@ -302,24 +312,33 @@ class Conversion(commands.Cog, name="Conversion"):
                 parsed[key] = value
         except ValueError:
             raise commands.BadArgument("Use gif [quality] [URL] [start=seconds] [duration=seconds].") from None
-        video = scandiscord.video_attachment(ctx.message)
-        if "url" in parsed or (getattr(config, "video_legacy_prefixes", False) and ctx.prefix == "!"):
-            parsed.setdefault("quality", "medium")
+        parsed.setdefault("quality", "medium")
+        if "url" in parsed:
+            video = scandiscord.video_attachment(ctx.message)
+        else:
+            video = await scandiscord.video_source(ctx)
+            if video is None:
+                raise NonBugError("Attach a video, paste a video URL, or reply to a message containing one.")
+            if isinstance(video, str):
+                parsed["url"] = video
+                video = None
         await self.convert_gif(ctx, video, **parsed)
 
     @commands.hybrid_command()
     async def gifurl(self, ctx, url: str, quality: typing.Literal["low", "medium", "high", "original"] = "medium",
                      start: commands.Range[float, 0, None] = 0,
                      duration: commands.Range[float, 0, None] | None = None):
-        """Converts a public direct video link to a GIF."""
+        """Converts a public video file or a page supported by yt-dlp to a GIF."""
         await self.convert_gif(ctx, quality=quality, start=start, duration=duration, url=url)
 
     @commands.hybrid_command()
     async def gifhelp(self, ctx):
-        """Shows examples for attachment and direct URL GIF commands."""
+        """Shows examples for attachment and URL GIF commands."""
         prefix = await prefix_function(self.bot, ctx.message, True)
-        await ctx.reply(f"Use {prefix}gif high 12 6 with a video attachment or in a reply. "
-                        f"Use {prefix}gifurl <URL> high 12 6 for a direct video link. "
+        await ctx.reply("Use !gif or $gif with an attachment, in a reply, or directly after a video or link. "
+                        f"Try {prefix}gif <URL> high 12 6 for a 6-second clip starting at 12 seconds. "
+                        "Video links can be direct files or pages supported by yt-dlp. "
+                        "Quality: low, medium (default), high, original. "
                         "Slash users can use /gif or /togif. Right-click a video message and choose Apps → Convert to GIF.")
 
     @commands.hybrid_command()

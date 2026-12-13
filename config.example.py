@@ -26,7 +26,7 @@ max_file_size = 2_048_000_000  # 2,048 MB
 video_workers = 2  # combined GIF, metadata, and downloader jobs
 video_job_timeout = 300  # overall video job time limit, in seconds
 video_allowed_guild_ids = []  # empty permits any guild or DM
-video_legacy_prefixes = False  # enable the original !gif and ?get command families
+video_legacy_prefixes = False  # enable additional ! and ? commands. !gif and $gif always work
 ytdlp_update_directory = None  # writable persistent directory enables daily stable yt-dlp updates
 bot_host_name = None  # defaults to the runtime hostname
 # maximum file size, in bytes, that a file can be. if resulting file is bigger than this, mediaforge instantly gives

@@ -99,29 +99,37 @@ async def imagesearch(ctx, nargs=1, ignore: list[discord.Attachment] | None = No
 
 
 async def video_download_source(ctx: commands.Context) -> str | None:
+    source = await video_source(ctx)
+    if source is None or isinstance(source, str):
+        return source
+    return source.url
+
+
+async def video_source(ctx: commands.Context) -> discord.Attachment | str | None:
     """Find an attached video or a URL from the reply or immediately preceding message."""
     message = ctx.message
-    reference = message.reference
-    if reference and (reference.channel_id != ctx.channel.id or reference.message_id is None):
-        reference = None
 
     def source_from(message):
         if attachment := video_attachment(message):
-            return attachment.url
+            return attachment
         match = re.search(r"https?://[^\s<>]+", message.content, re.IGNORECASE)
         if match:
             url = match.group().rstrip(".,!?")
             while url.endswith(")") and url.count(")") > url.count("("):
                 url = url[:-1]
             return url
+        for embed in message.embeds:
+            if embed.video and embed.video.url:
+                return embed.video.url
         return None
 
     if source := source_from(message):
         return source
     if ctx.guild and not ctx.channel.permissions_for(ctx.author).read_message_history:
         return None
+    reference = message.reference
     try:
-        if reference:
+        if reference and reference.channel_id == ctx.channel.id and reference.message_id is not None:
             previous = await ctx.channel.fetch_message(reference.message_id)
         else:
             previous = await anext(ctx.channel.history(limit=1, before=message), None)

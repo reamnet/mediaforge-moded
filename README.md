@@ -236,18 +236,20 @@ Run the local delivery tests with `uv run --locked python -m unittest discover -
 
 ## Consolidating the standalone Discord bots
 
-Configure the merged features in the same MediaForge `config.py`. Docker's **Edit Config** menu, a mounted `config.py`, and Automode's `CONFIG` variable still use that file. Run MediaForge with one Discord application and its `bot_token`. Use the bot owner's `$sync` command after updating to register the new slash options and message action. You can opt into the old `!gif` and `?get` command families by setting `video_legacy_prefixes = True`. Those prefixes apply only to the compatibility commands. The default MediaForge prefix remains `$`.
+Configure the merged features in the same MediaForge `config.py`. Docker's **Edit Config** menu, a mounted `config.py`, and Automode's `CONFIG` variable still use that file. Run MediaForge with one Discord application and its `bot_token`. Use the bot owner's `$sync` command after updating to register the new slash options and message action. Both `!gif` and `$gif` work by default. Set `video_legacy_prefixes = True` for additional compatibility commands such as `!gifstatus` and `?get`.
 
 | Feature | MediaForge commands |
 | --- | --- |
-| GIF from a video attachment, reply, or direct URL | `/gif`, `/togif`, `$gif`, `$gifurl`, or **Apps → Convert to GIF** on a video message. |
+| GIF from a video attachment, reply, or link | `!gif`, `$gif`, `/gif`, `/togif`, `$gifurl`, or **Apps → Convert to GIF** on a video message. |
 | GIF help and channel diagnostics | `$gif help`, `/gifhelp`, `/gifstatus`. |
 | Download a video or audio | `/videodl`, `$download`, `$get`, or their aliases. |
 | Inspect a source without downloading it | `/videoinfo` or `$videoinfo`. When legacy prefixes are enabled, `?info`, `?i` and `?details` also work. |
 | Uptime and storage usage | `/stats`, `$status`, and `$ping` for gateway latency. |
 | Remove hosted downloader videos | `/cleanup confirmation:yes` or `$cleanup yes`. Restricted to IDs in `media_host_admin_ids`. |
 
-Use `/togif video:<attachment> quality:high start:12 duration:6` or `$gif high start=12 duration=6` when attached to or replying to a video. For a direct file use `/togif url:https://example.com/clip.mp4` or `$gif https://example.com/clip.mp4 original start=4 duration=3`. Presets are `low`, `medium`, `high`, and `original`. The right-click action uses medium quality. Presets bypass automatic resolution resizing. Existing MediaForge frame and FPS limits still apply before conversion. Responses show clip length and processing time. The direct GIF downloader accepts public HTTP(S) files on standard ports and checks each redirect and the resolved address before connecting.
+Send `!gif` or `$gif` with a video attachment, paste a link after the command, or reply to a video or link. With no source or reply, the bot checks only the immediately preceding message. It downloads direct video files and uses yt-dlp for supported video pages and streams in the same command.
+
+Quality defaults to `medium` for both prefixes and the right-click action. Choose `low`, `medium`, `high`, or `original`. For example, use `!gif high` after a video or `$gif https://example.com/clip.mp4 original start=4 duration=3` for a three-second clip. Existing frame and FPS limits apply. With `media_host_url` configured, GIFs above the attachment limit (20 MiB by default, or Discord's lower limit) get a hosted download link.
 
 Downloads and metadata lookup take an explicit URL or use the invoking message, its same-channel reply, or the immediately preceding message. Message lookup requires Read Message History. Video downloads are normalized to H.264/AAC MP4 and can use a hosted video player with a poster, a download link, and Discord preview metadata. All new player, media, and poster routes live under `/media/`. The existing Nginx location handles them. For a Discord embed, the configured HTTPS origin must be accessible to Discord and the bot needs Embed Links.
 

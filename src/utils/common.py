@@ -55,7 +55,7 @@ def now():
 
 
 LEGACY_VIDEO_PREFIXES = {
-    "!": {"gif", "gifhelp", "gifstatus", "ping", "status"},
+    "!": {"gifhelp", "gifstatus", "ping", "status"},
     "?": {"get", "dl", "download", "vid", "info", "i", "details", "stats", "status",
           "help", "commands", "cmds", "cleanup"},
 }
@@ -63,11 +63,17 @@ LEGACY_VIDEO_PREFIXES = {
 
 def legacy_video_prefix(message):
     content = message.content
-    if getattr(config, "video_legacy_prefixes", False) and content:
-        prefix = content[0]
-        parts = content[1:].split(maxsplit=1)
-        if parts and parts[0].casefold() in LEGACY_VIDEO_PREFIXES.get(prefix, ()):
-            return prefix
+    if not content or content[0] not in {"!", "$", "?"}:
+        return None
+    prefix = content[0]
+    parts = content[1:].split(maxsplit=1)
+    if not parts:
+        return None
+    command = parts[0].casefold()
+    if prefix in {"!", "$"} and command == "gif":
+        return prefix
+    if getattr(config, "video_legacy_prefixes", False) and command in LEGACY_VIDEO_PREFIXES.get(prefix, ()):
+        return prefix
     return None
 
 
