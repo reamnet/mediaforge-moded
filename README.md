@@ -2,6 +2,28 @@
 
 ### A Discord bot for editing and creating videos, images, GIFs, and more!
 
+## Quick install with music and automatic updates
+
+On a Linux host with systemd, install [Docker Engine with Compose v2](https://docs.docker.com/engine/install/), Git, Python 3.9+, and curl. Use an account that can run Docker and sudo. Enable **Message Content Intent** for your bot in the [Discord Developer Portal](https://discord.com/developers/applications).
+
+```sh
+git clone https://github.com/reamnet/mediaforge-moded.git
+cd mediaforge-moded
+python3 install.py
+```
+
+Enter your bot token at the hidden prompt. The installer creates private `config.py` and `.env.music` files, generates the Lavalink password, starts MediaForge and the bundled music services, and enables the boot and weekly music update timer. It may ask for sudo to install the timer. The first run can take longer if Docker needs to build MediaForge locally.
+
+Run `python3 install.py` again in an existing checkout to reuse its settings. New installs keep the database and yt-dlp versions in the Compose state volume. If you already use a database, keep your existing path and mount or migrate it before switching. Set `media_host_url` in `config.py` and [configure a reverse proxy](#oversized-downloads-behind-a-reverse-proxy) to share large files.
+
+Check the logs for `Logged in as`, then run `$sync` as the bot owner to register slash commands.
+
+```sh
+docker compose --env-file .env.music --env-file .music-versions.env -f compose.music.yaml logs -f mediaforge
+```
+
+**Update schedule** — yt-dlp checks at bot startup and every 24 hours. Bundled Lavalink, the YouTube and LavaSrc plugins, and the token provider check at host boot and every seven days. See [music updates](#boot-and-weekly-dependency-updates) for other hosts and opt-outs.
+
 ## general technical info about the bot
 
 - inspired by [esmBot](https://github.com/esmBot/esmBot)
@@ -9,7 +31,7 @@
 - uses libvips for captioning
 - uses FFmpeg for media processing
 
-## self-host with docker
+## Standalone Docker installation without bundled music
 
 ### to install
 
@@ -122,7 +144,7 @@ with open("config.txt", "wb+") as f:
 ## to self-host natively
 
 MediaForge is a complex application and manually installing all dependencies is a headache. for almost all use
-cases, [the docker distribution](#self-host-with-docker) is much better.
+cases, [the Docker quick install](#quick-install-with-music-and-automatic-updates) is much better.
 
 ### summary
 
@@ -259,7 +281,7 @@ Downloads and metadata lookup take an explicit URL or use the invoking message, 
 - The example config defaults to 2,048 MB (2,048,000,000 bytes) per input and per result, matching the standalone Download Bot. Existing deployments can update their own `config.py` to `max_file_size = 2_048_000_000`, `way_too_big_size = 2_048_000_000`, and `max_temp_file_size = "2048M"`, then restart the bot. The Discord attachment threshold is independent, so enable hosted downloads for large results. Allow disk space for concurrent jobs and FFmpeg intermediate files, and adjust `video_job_timeout` for slower transfers. For an internet-facing bot, restrict downloader egress to keep extractors and CDN requests away from private services.
 - Optional SSD/HDD storage keeps newer media in `media_host_directory`. Set `media_host_archive_directory` to an existing separate archive mount and size the hot tier with `media_host_hot_bytes` and `media_host_hot_days`. Files move to the archive without link changes or automatic deletion. Keep the hot directory for playback metadata and posters, and keep the audit directory separate. In Docker, bind-mount the real archive disk into the container and use its in-container path. Prefer one bot instance per set of mounts.
 - By default, new uploads that fit in Discord stay as attachments. Set `download_keep_attachments = True` to keep server copies of those MP4s as the standalone downloader did. Cleanup applies to hosted videos registered by the downloader, skips active transfers, and retains audit records. Older hosted links from before the watch-page feature remain available.
-- Set `ytdlp_update_directory` to a private persistent path to check for stable releases at startup and daily. Install `uv` and allow outbound HTTPS to PyPI and its package files. The updater verifies a separate Python environment before switching new jobs to it. The bundled dependency remains available if no refreshed version works. For Docker, mount a separate persistent volume at this path. Keep it outside the web and temp directories. Use the normal MediaForge image build to refresh FFmpeg, Python, Deno, and the application dependencies.
+- yt-dlp checks for stable releases at startup and daily by default for downloads and GIFs. The updater verifies a separate Python environment before switching new jobs to it. It keeps the previous working version on failure. Install `uv` and allow outbound HTTPS to PyPI and its package files. The private directory defaults to `state/yt-dlp` even if an older config sets `ytdlp_update_directory = None`. Compose persists it automatically. For standalone Docker, mount a volume at `/mediaforge/state`. Keep custom update paths outside public media and temporary directories. Set `ytdlp_auto_update = False` to use only the bundled version.
 
 ### Keep old links online during the cutover
 
@@ -306,30 +328,17 @@ Music playback supports YouTube and YouTube Music, SoundCloud, Bandcamp, Twitch,
 
 ### Bundled Docker node
 
-Keep your current `config.py` or copy `config.example.py` and set `bot_token`. The Compose deployment starts the bundled Lavalink and YouTube token provider on the private Compose network. It supplies the Lavalink address and password to MediaForge. It publishes only the optional media HTTP port on loopback. If you already mount media elsewhere, set `MEDIAFORGE_DOWNLOAD_VOLUME` and `MEDIAFORGE_LOG_VOLUME` to the existing Docker volume names or adapt the mounts before switching. For persistent bot database settings, set `db_filename = "/mediaforge/state/database.db"` and copy your current database there before switching.
+Run `python3 install.py` from the checkout as described in the [quick install](#quick-install-with-music-and-automatic-updates). For unattended setup, supply `MEDIAFORGE_DISCORD_TOKEN` through your secret manager when creating a new config. Existing configuration files take precedence. The installer uses the private Compose network for Lavalink and its YouTube token provider. It publishes the media HTTP port on loopback.
 
-```sh
-cp docker/music/env.example .env.music
-chmod 600 .env.music
-openssl rand -hex 24
-# Put the generated value in MUSIC_LAVALINK_PASSWORD in .env.music.
-./docker/music/update.sh
-```
-
-To build MediaForge from your checkout, run `docker compose --env-file .env.music -f compose.music.yaml build mediaforge` before running the updater. Enable Spotify by setting `SPOTIFY_ENABLED=true` and providing your own Spotify app ID and secret in `.env.music`. The Lavalink node resolves Spotify metadata through its playback providers. MediaForge refreshes the YouTube provider token after a node reconnect and every 30 minutes when the bundled provider is configured.
+If you already mount media elsewhere, set `MEDIAFORGE_DOWNLOAD_VOLUME` and `MEDIAFORGE_LOG_VOLUME` to the existing Docker volume names or adapt the mounts before switching. Enable Spotify by setting `SPOTIFY_ENABLED=true` and providing your Spotify app ID and secret in `.env.music`. The node resolves Spotify metadata through its playback providers.
 
 ### Boot and weekly dependency updates
 
-On a Linux Docker host with systemd, run the updater once and enable the timer. The updater fetches the latest stable Lavalink 4, YouTube plugin and LavaSrc releases, and the current bgutil image. It waits for the new Lavalink API to respond before recording the new versions and restores the previous versions if the update fails its health check. Node updates can interrupt playback while MediaForge reconnects. The updater downloads the plugin jars on the host and verifies their SHA-256 checksums. It uses Docker Compose, `curl`, Python 3, `sha256sum`, and `flock`. The example service assumes the checkout is at `/opt/mediaforge`. Edit `WorkingDirectory` and `ExecStart` in the service if you use another location.
+The quick installer enables `mediaforge-music-update.timer` on systemd hosts. It runs the updater from your checkout as the installing account. Keep the checkout in place. Check the schedule with `systemctl list-timers mediaforge-music-update.timer`. For an immediate check, run `./docker/music/update.sh`.
 
-```sh
-sudo install -m 644 docker/music/mediaforge-music-update.{service,timer} /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now mediaforge-music-update.timer
-sudo systemctl start mediaforge-music-update.service
-```
+The updater verifies plugin SHA-256 checksums, pins Docker image digests, and restores the previous versions if the new Lavalink API fails its health check. Updates can interrupt playback while the bot reconnects. Use both `--env-file .env.music --env-file .music-versions.env` with manual Compose operations to retain the selected versions.
 
-The timer checks after each host boot and every seven days. On another Docker host, schedule `docker/music/update.sh` at boot and weekly with its scheduler. For manual Compose operations after the updater runs, add `--env-file .music-versions.env` after `--env-file .env.music` to keep using the currently selected versions.
+Use `python3 install.py --no-timer` to skip timer installation. Disable an existing timer with `sudo systemctl disable --now mediaforge-music-update.timer`. On hosts without systemd, schedule `docker/music/update.sh` at boot and weekly with your host scheduler. The updater requires Bash, Docker Compose, curl, Python 3.9+, `sha256sum`, and `flock`.
 
 ### External or public node
 

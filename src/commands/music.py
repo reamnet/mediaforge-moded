@@ -1,5 +1,8 @@
 """BeatDock-style music commands registered on MediaForge's Discord account."""
 
+# discord.py reads FlagConverter annotations from the class namespace on Python 3.14.
+from __future__ import annotations
+
 import asyncio
 import json
 import os

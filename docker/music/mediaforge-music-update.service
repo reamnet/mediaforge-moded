@@ -7,4 +7,4 @@ Requires=docker.service
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/mediaforge
-ExecStart=/opt/mediaforge/docker/music/update.sh
+ExecStart=/bin/bash docker/music/update.sh

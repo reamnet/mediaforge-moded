@@ -9,6 +9,7 @@ tts/*.flitevox
 rendering/images/heartlocket
 /hosted-media/
 /hosted-media-logs/
+/state/yt-dlp/
 
 /.env.music
 /.music-versions.env

@@ -5,6 +5,7 @@ database.db*
 discord.log
 hosted-media/
 hosted-media-logs/
+state/yt-dlp/
 **/__pycache__/
 
 .env.music

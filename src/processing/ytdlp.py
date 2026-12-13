@@ -1,4 +1,4 @@
-"""Run yt-dlp outside Discord's event loop and optionally refresh it from PyPI."""
+"""Run yt-dlp outside Discord's event loop and refresh it from PyPI by default."""
 
 import asyncio
 import json
@@ -57,8 +57,9 @@ async def run_worker(*args, timeout, directory=None, max_staging=None):
 
 class VideoDownloader:
     def __init__(self):
-        path = getattr(config, "ytdlp_update_directory", None)
-        self.directory = Path(path).resolve() if path else None
+        # Older example configs set the directory to None.
+        path = getattr(config, "ytdlp_update_directory", None) or "state/yt-dlp"
+        self.directory = Path(path).resolve() if getattr(config, "ytdlp_auto_update", True) else None
         self.active = Path(sys.executable)
         self.in_use = Counter()
 
