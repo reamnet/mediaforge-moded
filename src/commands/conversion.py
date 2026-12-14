@@ -24,6 +24,7 @@ from core import queue
 from core.delivery import prepare_media, send_media
 from core.process import process
 from processing.common import NonBugError
+from processing.ffmpeg.parallel_gif import GifSettings
 from processing.mediatype import VIDEO, AUDIO, IMAGE, GIF
 from processing.ytdlp import VideoDownloader
 from utils import scandiscord
@@ -135,11 +136,11 @@ class Conversion(commands.Cog, name="Conversion"):
         async with self.video_slot(ctx):
             if quality is None and not start and duration is None:
                 await process(ctx, processing.ffmpeg.conversion.videotogif, [[VIDEO]], slashfiles=video,
-                              video_loader=loader, host_on_missing_permission=True, report_clip=True)
+                              video_loader=loader, host_on_missing_permission=True, clip_quality="standard")
                 return
             await process(ctx, processing.ffmpeg.conversion.video_clip_to_gif, [[VIDEO]],
                           quality or "medium", start, duration, slashfiles=video, resize=False,
-                          video_loader=loader, host_on_missing_permission=True, report_clip=True)
+                          video_loader=loader, host_on_missing_permission=True, clip_quality=quality or "medium")
 
     @commands.hybrid_command(aliases=["filename", "name", "setname"])
     async def rename(self, ctx, filename: str, media: discord.Attachment | None = None):
@@ -226,8 +227,8 @@ class Conversion(commands.Cog, name="Conversion"):
         async def download():
             await self.check_video_source(videourl)
             result, title = await self.downloader.download(videourl, videoformat)
-            if videoformat == "video" and (codec := await processing.ffmpeg.ffprobe.get_vcodec(result)):
-                result = await processing.ffmpeg.conversion.discord_mp4(result, codec)
+            if videoformat == "video":
+                result = await processing.ffmpeg.conversion.discord_mp4(result)
             return await prepare_media(ctx, result), title
 
         try:
@@ -284,15 +285,16 @@ class Conversion(commands.Cog, name="Conversion"):
     @commands.command()
     async def gif(self, ctx, *, options: str = ""):
         """Converts a video with optional quality, URL, start, and duration."""
-        if options.strip().casefold() == "help":
-            await ctx.invoke(self.gifhelp)
-            return
         presets = {"low", "medium", "high", "original"}
         parsed = {}
         try:
-            for token in shlex.split(options):
+            tokens = shlex.split(options)
+            if any(token.casefold() in {"help", "--help", "-h"} for token in tokens):
+                return await ctx.invoke(self.gifhelp)
+            for token in tokens:
                 key, equals, value = token.partition("=")
-                if not equals or key.casefold() not in {"quality", "start", "duration"}:
+                key = key.casefold()
+                if not equals or key not in {"quality", "start", "duration"}:
                     value = token.strip("<>")
                     if value.casefold() in presets:
                         key = "quality"
@@ -300,7 +302,6 @@ class Conversion(commands.Cog, name="Conversion"):
                         key = "url"
                     else:
                         key = "duration" if "start" in parsed else "start"
-                key = key.casefold()
                 if key in parsed:
                     raise ValueError
                 if key == "quality":
@@ -348,9 +349,13 @@ class Conversion(commands.Cog, name="Conversion"):
         permissions = ctx.channel.permissions_for(ctx.me) if ctx.guild else discord.Permissions.all()
         can_send = permissions.send_messages_in_threads if isinstance(ctx.channel, discord.Thread) else permissions.send_messages
         events, text_events, recognized = self.gif_diagnostics.get(ctx.channel.id, (0, 0, 0))
+        settings = GifSettings.from_config()
         guild_ids = getattr(config, "video_allowed_guild_ids", ())
         allowed = not guild_ids or (ctx.guild is not None and ctx.guild.id in guild_ids)
-        await ctx.send(f"Prefix: {prefix}\nMessage Content intent: {self.bot.intents.message_content}\n"
+        await ctx.send(f"GIF prefixes: {', '.join(dict.fromkeys((prefix, '!', '$')))}\n"
+                       f"GIF workers per clip: up to {min(settings.gif_workers, settings.ffmpeg_threads)} "
+                       f"({settings.ffmpeg_threads} FFmpeg threads)\n"
+                       f"Message Content intent: {self.bot.intents.message_content}\n"
                        f"Read history: {permissions.read_message_history}\nSend messages: {can_send}\n"
                        f"Attach files: {permissions.attach_files}\n"
                        f"Hosted fallback: {self.bot.media_host is not None}\n"

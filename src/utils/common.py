@@ -72,7 +72,7 @@ def legacy_video_prefix(message):
     command = parts[0].casefold()
     if prefix in {"!", "$"} and command == "gif":
         return prefix
-    if getattr(config, "video_legacy_prefixes", False) and command in LEGACY_VIDEO_PREFIXES.get(prefix, ()):
+    if getattr(config, "video_legacy_prefixes", True) and command in LEGACY_VIDEO_PREFIXES.get(prefix, ()):
         return prefix
     return None
 

@@ -129,7 +129,9 @@ async def video_source(ctx: commands.Context) -> discord.Attachment | str | None
         return None
     reference = message.reference
     try:
-        if reference and reference.channel_id == ctx.channel.id and reference.message_id is not None:
+        if reference and getattr(reference, "type", discord.MessageReferenceType.default) == discord.MessageReferenceType.default:
+            if reference.channel_id != ctx.channel.id or reference.message_id is None:
+                return None
             previous = await ctx.channel.fetch_message(reference.message_id)
         else:
             previous = await anext(ctx.channel.history(limit=1, before=message), None)

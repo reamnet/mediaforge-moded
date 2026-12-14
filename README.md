@@ -22,11 +22,21 @@ Check the logs for `Logged in as`, then run `$sync` as the bot owner to register
 docker compose --env-file .env.music --env-file .music-versions.env -f compose.music.yaml logs -f mediaforge
 ```
 
-If an older music installation logs `CommandLimitReached` or an alias conflict for `stop` or `shuffle`, update the checkout and recreate the bot from source. Run these commands from the checkout, then use `$sync` once the bot is online.
+### Update an existing Compose installation
+
+Run these commands in your existing checkout. They rebuild MediaForge and recreate Lavalink to reload its audio settings. Active playback stops during the update. Configuration and named volumes stay in place. Run `$sync` once the bot is online.
 
 ```sh
 git pull --ff-only
-docker compose --env-file .env.music --env-file .music-versions.env -f compose.music.yaml up -d --build --no-deps mediaforge
+docker compose --env-file .env.music --env-file .music-versions.env -f compose.music.yaml up -d --build --force-recreate lavalink mediaforge
+```
+
+Parallel GIFs and Discord audio support work with your existing `config.py`. To match all three standalone defaults, check these settings in that file before restarting. The last setting keeps an extra copy of small MP4 downloads on your configured media host, where anyone with the link can access them. Set it to `False` to skip those copies.
+
+```python
+video_legacy_prefixes = True
+file_upload_limit = 20_000_000
+download_keep_attachments = True
 ```
 
 **Update schedule** — yt-dlp checks at bot startup and every 24 hours. Bundled Lavalink, the YouTube and LavaSrc plugins, and the token provider check at host boot and every seven days. See [music updates](#boot-and-weekly-dependency-updates) for other hosts and opt-outs.
@@ -221,7 +231,7 @@ the bot uses many external CLI programs for media processing.
 
 ## Oversized downloads behind a reverse proxy
 
-Set `media_host_url` in `config.py` and restart MediaForge. The bot starts an internal HTTP listener and posts a download link when the processed file exceeds the smaller of `file_upload_limit` and Discord's available attachment limit. The example configuration uses 20 MiB. Existing configurations keep their current limit. Files within the limit are attached as usual. With hosting disabled, the bot still tries to shrink oversized media to fit Discord.
+Set `media_host_url` in `config.py` and restart MediaForge. The bot starts an internal HTTP listener and posts a download link when the processed file exceeds the smaller of `file_upload_limit` and Discord's available attachment limit. The example configuration uses 20 MB (20,000,000 bytes). Existing configurations keep their current limit. Files within the limit are attached as usual. With hosting disabled, the bot still tries to shrink oversized media to fit Discord.
 
 ```python
 file_upload_limit = 20 * 1024**2
@@ -265,20 +275,20 @@ Run the local delivery tests with `uv run --locked python -m unittest discover -
 
 ## Consolidating the standalone Discord bots
 
-Configure the merged features in the same MediaForge `config.py`. Docker's **Edit Config** menu, a mounted `config.py`, and Automode's `CONFIG` variable still use that file. Run MediaForge with one Discord application and its `bot_token`. Use the bot owner's `$sync` command after updating to register the new slash options and message action. Both `!gif` and `$gif` work by default. Set `video_legacy_prefixes = True` for additional compatibility commands such as `!gifstatus` and `?get`.
+Configure the merged features in the same MediaForge `config.py`. Docker's **Edit Config** menu, a mounted `config.py`, and Automode's `CONFIG` variable still use that file. Run MediaForge with one Discord application and its `bot_token`. Use the bot owner's `$sync` command after updating to register the new slash options and message action. Both `!gif` and `$gif` work by default. New installs enable `!gifstatus`, `?get` and the other standalone prefixes. Set `video_legacy_prefixes = False` to disable these extra commands.
 
 | Feature | MediaForge commands |
 | --- | --- |
 | GIF from a video attachment, reply, or link | `!gif`, `$gif`, `/gif`, `/togif`, `$gifurl`, or **Apps → Convert to GIF** on a video message. |
 | GIF help and channel diagnostics | `$gif help`, `/gifhelp`, `/gifstatus`. |
-| Download a video or audio | `/videodl`, `$download`, `$get`, or their aliases. |
+| Download a video or audio | `?get`, `?download`, `?vid`, `?dl`, `/videodl`, `$download`, `$get`, or their aliases. |
 | Inspect a source without downloading it | `/videoinfo` or `$videoinfo`. When legacy prefixes are enabled, `?info`, `?i` and `?details` also work. |
-| Uptime and storage usage | `/stats`, `$status`, and `$ping` for gateway latency. |
-| Remove hosted downloader videos | `/cleanup confirmation:yes` or `$cleanup yes`. Restricted to IDs in `media_host_admin_ids`. |
+| Uptime and storage usage | `?stats`, `?status`, `/stats`, `$status`, and `$ping` for gateway latency. |
+| Remove hosted downloader videos | `?cleanup yes`, `/cleanup confirmation:yes` or `$cleanup yes`. Restricted to IDs in `media_host_admin_ids`. |
 
 Send `!gif` or `$gif` with a video attachment, paste a link after the command, or reply to a video or link. With no source or reply, the bot checks only the immediately preceding message. It downloads direct video files and uses yt-dlp for supported video pages and streams in the same command.
 
-Quality defaults to `medium` for both prefixes and the right-click action. Choose `low`, `medium`, `high`, or `original`. For example, use `!gif high` after a video or `$gif https://example.com/clip.mp4 original start=4 duration=3` for a three-second clip. Existing frame and FPS limits apply. With `media_host_url` configured, GIFs above the attachment limit (20 MiB by default, or Discord's lower limit) get a hosted download link.
+Quality defaults to `medium` for both prefixes and the right-click action. Choose `low`, `medium`, `high`, or `original`. For example, use `!gif high` after a video or `$gif https://example.com/clip.mp4 original start=4 duration=3` for a three-second clip. Existing frame and FPS limits apply. With `media_host_url` configured, GIFs above the attachment limit (20 MB by default, or Discord's lower limit) get a hosted download link.
 
 ### Parallel GIF conversion
 
@@ -288,14 +298,14 @@ The defaults apply to existing installs. In `config.py`, `gif_workers = 6` contr
 
 Parallel GIF encoding runs on the CPU. FFmpeg also tries hardware decoding automatically when a supported device is available. For VA-API in Docker on Linux, check for `/dev/dri/renderD128` on the host and uncomment the `devices` lines in `compose.music.yaml` before recreating MediaForge. CPU-only hosts need no changes.
 
-Downloads and metadata lookup take an explicit URL or use the invoking message, its same-channel reply, or the immediately preceding message. Message lookup requires Read Message History. Video downloads are normalized to H.264/AAC MP4 and can use a hosted video player with a poster, a download link, and Discord preview metadata. All new player, media, and poster routes live under `/media/`. The existing Nginx location handles them. For a Discord embed, the configured HTTPS origin must be accessible to Discord and the bot needs Embed Links.
+Use `?help`, `?commands` or `?cmds` for [Discord Download Bot](https://github.com/reamnet/Discord-Download-bot/tree/4945bd7) commands. Downloads and metadata lookup take an explicit URL or use the invoking message, its same-channel reply, or the immediately preceding message. Message lookup requires Read Message History. Video downloads are normalized to H.264/AAC MP4 and can use a hosted video player with a poster, a download link, and Discord preview metadata. All new player, media, and poster routes live under `/media/`. The existing Nginx location handles them. For a Discord embed, the configured HTTPS origin must be accessible to Discord and the bot needs Embed Links.
 
 ### Video limits, archival, and updates
 
 - `video_workers` caps simultaneous GIF conversions, metadata lookups, and downloads. `video_job_timeout` bounds the queued video job, including downloading and conversion. `video_allowed_guild_ids` can restrict video commands to specific servers.
 - The example config defaults to 2,048 MB (2,048,000,000 bytes) per input and per result, matching the standalone Download Bot. Existing deployments can update their own `config.py` to `max_file_size = 2_048_000_000`, `way_too_big_size = 2_048_000_000`, and `max_temp_file_size = "2048M"`, then restart the bot. The Discord attachment threshold is independent, so enable hosted downloads for large results. Allow disk space for concurrent jobs and FFmpeg intermediate files, and adjust `video_job_timeout` for slower transfers. For an internet-facing bot, restrict downloader egress to keep extractors and CDN requests away from private services.
 - Optional SSD/HDD storage keeps newer media in `media_host_directory`. Set `media_host_archive_directory` to an existing separate archive mount and size the hot tier with `media_host_hot_bytes` and `media_host_hot_days`. Files move to the archive without link changes or automatic deletion. Keep the hot directory for playback metadata and posters, and keep the audit directory separate. In Docker, bind-mount the real archive disk into the container and use its in-container path. Prefer one bot instance per set of mounts.
-- By default, new uploads that fit in Discord stay as attachments. Set `download_keep_attachments = True` to keep server copies of those MP4s as the standalone downloader did. Cleanup applies to hosted videos registered by the downloader, skips active transfers, and retains audit records. Older hosted links from before the watch-page feature remain available.
+- With hosting enabled, new installations also keep MP4s sent as Discord attachments, matching the standalone downloader. Set `download_keep_attachments = False` to store only oversized or rejected downloads. Existing settings are preserved. Cleanup applies to hosted videos registered by the downloader, skips active transfers, and retains audit records. Older hosted links from before the watch-page feature remain available.
 - yt-dlp checks for stable releases at startup and daily by default for downloads and GIFs. The updater verifies a separate Python environment before switching new jobs to it. It keeps the previous working version on failure. Install `uv` and allow outbound HTTPS to PyPI and its package files. The private directory defaults to `state/yt-dlp` even if an older config sets `ytdlp_update_directory = None`. Compose persists it automatically. For standalone Docker, mount a volume at `/mediaforge/state`. Keep custom update paths outside public media and temporary directories. Set `ytdlp_auto_update = False` to use only the bundled version.
 
 ### Keep old links online during the cutover
@@ -334,8 +344,8 @@ MediaForge includes BeatDock-style music playback on the same Discord bot accoun
 | `/pause`, `/skip`, `/back`, `/stop` | `$pause`, `$skip`, `$back`, `$stop` | Pause or resume, change tracks, or stop and disconnect. |
 | `/queue`, `/shuffle`, `/clear` | `$queue`, `$shuffle`, `$clear` | Browse the queue, jump to a track, shuffle, or clear. |
 | `/autoplay` | `$autoplay` | Queue related music when the current queue ends. |
-| `/music loop` | `$music loop` | Cycle between off, track, and queue repeat. |
-| `/music volume` | `$music volume 60` | Set music volume from 1 to 100. |
+| `/loop`, `/music loop` | `$music loop`, `$playloop` | Cycle between off, track, and queue repeat. |
+| `/volume`, `/music volume` | `$music volume 60`, `$playvolume 60` | Set music volume from 1 to 100. |
 | `/filter`, `/nowplaying`, `/lyrics` | `$filter`, `$nowplaying`, `$lyrics` | Audio effects and EQ presets, track controls, and LRCLIB lyrics. |
 | `/invite`, `/music about` | `$invite`, `$music about` | Invite with voice permissions and check Lavalink status. |
 
@@ -347,7 +357,7 @@ Music playback supports YouTube and YouTube Music, SoundCloud, Bandcamp, Twitch,
 
 ### Bundled Docker node
 
-With music enabled, Discord's 100-command limit requires grouping the caption slash commands under `/captions`, for example `/captions meme`. Prefix commands such as `$meme` and `$caption` still work. `$stop` and `$shuffle` control playback. Use `$shutdown` for owner shutdown and `$random` to shuffle video frames.
+With music enabled, Discord's 100-command limit requires grouping the caption slash commands under `/captions`, for example `/captions meme`. Prefix commands such as `$meme` and `$caption` still work. `$stop` and `$shuffle` control playback. Use `/mediavolume` and `/medialoop` for media editing. The original `$volume` and `$loop` prefix commands keep their media functions. Use `$shutdown` for owner shutdown and `$random` to shuffle video frames.
 
 Run `python3 install.py` from the checkout as described in the [quick install](#quick-install-with-music-and-automatic-updates). For unattended setup, supply `MEDIAFORGE_DISCORD_TOKEN` through your secret manager when creating a new config. Existing configuration files take precedence. The installer uses the private Compose network for Lavalink and its YouTube token provider. It publishes the media HTTP port on loopback.
 
@@ -367,7 +377,7 @@ With your existing MediaForge deployment, set `music_lavalink_url` to the extern
 
 Set `music_public_nodes = True` to opt into automatic discovery of public TLS Lavalink nodes. Optionally use `music_public_node_hosts` to limit discovery to trusted hosts. Public operators receive the search terms and Discord voice connection details needed for playback.
 
-Music behavior and translations were adapted from BeatDock. [BeatDock](https://github.com/albertgmz/BeatDock)
+Music commands and translations follow [BeatDock 2.11.1](https://github.com/albertgmz/BeatDock/tree/091a6eb). MediaForge runs them in the shared Python bot, uses the existing role and voice-channel checks, and keeps public nodes opt-in. The bundled node uses automatically updated stable plugins. Search shows five results per page, the queue shows nine tracks, and one player message updates throughout each session.
 
 ## Optional outbound integrations
 

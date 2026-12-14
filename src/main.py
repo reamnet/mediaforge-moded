@@ -176,6 +176,9 @@ class MyBot(commands.AutoShardedBot):
             # Reserve the music commands' names without changing standalone aliases.
             media.random.aliases = [name for name in media.random.aliases if name != "shuffle"]
             debug.shutdown.aliases = [name for name in debug.shutdown.aliases if name != "stop"]
+            # Keep the media prefix commands and free BeatDock's two slash names.
+            media.loop.app_command.name = "medialoop"
+            media.volume.app_command.name = "mediavolume"
         # Group caption slash commands to stay within Discord's 100 global command limit.
         await asyncio.gather(
             self.add_cog(GroupedCaption(self) if music_settings else Caption(self)),

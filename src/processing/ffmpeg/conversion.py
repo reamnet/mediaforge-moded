@@ -1,6 +1,8 @@
+import json
 from pathlib import Path
 
 from config import temp_vipscodec
+from processing.common import NonBugError
 from processing.ffmpeg.ffprobe import va_codecs, get_acodec, get_vcodec
 from processing.ffmpeg.parallel_gif import GifSettings, convert
 from processing.mediatype import VIDEO, AUDIO, IMAGE, GIF
@@ -147,17 +149,32 @@ async def toapng(video):
     # await run_command("ffmpeg", "-i", video, "-f", "apng", "-plays", "0", outname)
 
 
-async def discord_mp4(video, codec):
+async def discord_mp4(video):
     """Prepare an MP4 for Discord and browser playback."""
+    streams = json.loads(await run_command("ffprobe", "-v", "error", "-show_streams", "-of", "json", video))["streams"]
+    picture = next((s for s in streams if s.get("codec_type") == "video"
+                    and not s.get("disposition", {}).get("attached_pic")), None)
+    audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    if not picture or not picture.get("width") or not picture.get("height"):
+        raise NonBugError("The downloaded file has no playable video. Try an audio download instead.")
     output = reserve_tempfile("mp4")
-    _, audio_stream = await va_codecs(video)
-    compatible = codec["codec_name"] == "h264" and codec.get("pix_fmt") == "yuv420p"
+    compatible = (picture.get("codec_name") == "h264" and picture.get("pix_fmt") == "yuv420p"
+                  and picture["width"] % 2 == picture["height"] % 2 == 0)
     video_args = ["-c:v", "copy"] if compatible else [
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-vf", "scale=ceil(iw/2)*2:ceil(ih/2)*2"
+        "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-threads:v", "2",
+        "-pix_fmt", "yuv420p", "-vf", "scale=ceil(iw/2)*2:ceil(ih/2)*2"
     ]
-    audio_args = ["-c:a", "copy"] if audio_stream == "aac" else ["-c:a", "aac"]
-    await run_command("ffmpeg", "-i", video, "-map", "0:v:0", "-map", "0:a:0?",
-                      *video_args, *audio_args, "-movflags", "+faststart", output)
+    if audio is None:
+        audio_args = ["-an"]
+    elif (audio.get("codec_name") == "aac" and audio.get("profile") in {None, "LC"}
+          and audio.get("channels") in {1, 2}):
+        audio_args = ["-c:a", "copy"]
+    else:
+        audio_args = ["-c:a", "aac", "-b:a", "160k", "-ac", "2", "-ar", "48000"]
+    await run_command("ffmpeg", "-v", "error", "-nostdin", "-i", video,
+                      "-map", f"0:{picture['index']}", "-map", "0:a:0?", "-sn", "-dn",
+                      "-map_metadata", "-1", "-map_chapters", "-1", *video_args,
+                      "-tag:v", "avc1", *audio_args, "-movflags", "+faststart", output)
     return output
 
 

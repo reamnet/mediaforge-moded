@@ -39,11 +39,13 @@ class CommandChecksCog(commands.Cog):
         if ctx.command.name == "videodl":
             return True
         if ctx.interaction:
-            if "options" in ctx.interaction.data:
-                for arg in ctx.interaction.data["options"]:
-                    for block in config.blocked_words:
-                        if isinstance(arg["value"], str) and block.lower() in arg["value"].lower():
-                            raise commands.CheckFailure("Your command contains one or more blocked words.")
+            options = list(ctx.interaction.data.get("options", []))
+            while options:
+                option = options.pop()
+                options.extend(option.get("options", []))
+                value = option.get("value")
+                if isinstance(value, str) and any(block.lower() in value.lower() for block in config.blocked_words):
+                    raise commands.CheckFailure("Your command contains one or more blocked words.")
         else:
             for block in config.blocked_words:
                 if block.lower() in ctx.message.content.lower():

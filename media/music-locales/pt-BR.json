@@ -5,6 +5,8 @@
   "NO_PERMISSION": "Você não tem permissão para usar este bot.",
   "SONG_ADDED": "**{0}** foi adicionado a fila.",
   "SONG_ADDED_NEXT": "**{0}** foi adicionado para tocar a seguir.",
+  "PLAYLIST_ADDED": "Adicionado a playlist **{0}** a fila.",
+  "PLAYLIST_ADDED_NEXT": "Adicionado a playlist **{0}** para tocar a seguir.",
   "NOTHING_PLAYING": "Não tem nada tocando atualmente.",
   "SONG_SKIPPED": "Música atual foi pulada.",
   "STOPPED_PLAYBACK": "Parando de tocar e limpando a fila.",

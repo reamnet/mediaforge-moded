@@ -1,6 +1,10 @@
 server:
   port: 2333
   address: 0.0.0.0
+  undertow:
+    threads:
+      io: 4
+      worker: 8
 
 # Discord attachment URLs include temporary access signatures.
 logging:
@@ -14,12 +18,14 @@ plugins:
     allowSearch: true
     allowDirectVideoIds: true
     allowDirectPlaylistIds: true
-    clients: [MUSIC, ANDROID_VR, WEB, WEBEMBEDDED]
+    clients: [MUSIC, IOS, WEB, WEBEMBEDDED, ANDROID_VR]
   lavasrc:
     providers:
       - "ytsearch:\"%ISRC%\""
       - "ytmsearch:%QUERY%"
       - "ytsearch:%QUERY%"
+      - "scsearch:%QUERY%"
+      - "spsearch:%QUERY%"
     sources:
       spotify: "${SPOTIFY_ENABLED:false}"
     spotify:
@@ -40,5 +46,9 @@ lavalink:
       vimeo: true
       http: true
       local: false
+    bufferDurationMs: 200
+    frameBufferDurationMs: 1000
+    trackStuckThresholdMs: 5000
+    useSeekGhosting: true
     youtubePlaylistLoadLimit: 3
     playerUpdateInterval: 2

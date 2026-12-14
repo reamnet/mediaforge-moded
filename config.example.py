@@ -29,7 +29,7 @@ gif_workers = 6  # parallel sections per GIF (1-16), capped by ffmpeg_threads an
 gif_max_source_pixels = 8_847_360  # 4096 x 2160
 video_job_timeout = 300  # overall video job time limit, in seconds
 video_allowed_guild_ids = []  # empty permits any guild or DM
-video_legacy_prefixes = False  # enable additional ! and ? commands. !gif and $gif always work
+video_legacy_prefixes = True  # enable additional ! and ? commands. !gif and $gif always work
 ytdlp_auto_update = True  # check for stable releases at startup and every 24 hours
 ytdlp_update_directory = "state/yt-dlp"  # private, persistent directory for verified versions
 bot_host_name = None  # defaults to the runtime hostname
@@ -61,7 +61,7 @@ tips = {
                     "themself!\nhttps://github.com/reamnet/mediaforge-moded"
 }
 # Maximum Discord attachment size in bytes. Discord may impose a lower limit.
-file_upload_limit = 20 * 1024**2  # 20 MiB
+file_upload_limit = 20_000_000  # 20 decimal MB, like the standalone bots
 # Set to the public HTTPS origin of your reverse proxy to enable oversized downloads.
 media_host_url = None  # e.g. "https://media.example.com"
 media_host_bind = "127.0.0.1"  # use "0.0.0.0" inside Docker
@@ -72,7 +72,7 @@ media_host_archive_directory = None  # optional writable mount on the archive di
 media_host_hot_bytes = 10 * 1024**3
 media_host_hot_days = 30  # age to move to archive. 0 disables age-based archival.
 media_host_admin_ids = []  # Discord user IDs authorized to run cleanup
-download_keep_attachments = False  # opt in to keeping MP4s that already fit in Discord
+download_keep_attachments = True  # if hosting is enabled, also keep MP4s that already fit in Discord
 # configured emoji size upload limit, in bytes
 emoji_upload_limit = 256 * 1024 #  256 KiB, seems to be the default emoji limit?
 # configured sticker size upload limit, in bytes

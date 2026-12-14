@@ -27,7 +27,7 @@ async def process(ctx: commands.Context, func: callable, inputs: list, *args,
                   resize=True, expectimage=True, uploadresult=True, run_parallel=False, spoiler=False,
                   name: str | None = None,
                   video_loader: typing.Callable[[], typing.Awaitable[utils.tempfiles.TempFile]] | None = None,
-                  host_on_missing_permission=False, report_clip=False, **kwargs):
+                  host_on_missing_permission=False, clip_quality: str | None = None, **kwargs):
     """
     The core function of the bot. Gathers media and sends it to the proper function.
 
@@ -170,10 +170,12 @@ async def process(ctx: commands.Context, func: callable, inputs: list, *args,
                         logger.info("Uploading...")
                         await updatestatus("Preparing delivery...")
                         content = ""
-                        if report_clip:
+                        if clip_quality:
                             length = await processing.ffmpeg.ffprobe.get_duration(result)
                             size_mb = os.path.getsize(result) / 1_000_000
-                            content = f"{size_mb:.2f} MB · Clip: {length:.2f}s · Processed in: {monotonic() - started:.2f}s"
+                            content = (f"**{clip_quality.title()}** · {size_mb:.2f} MB · Clip: {length:.2f}s"
+                                       f"\nProcessed in {monotonic() - started:.2f}s")
+                            name = name or f"video-{clip_quality}.gif"
                         await send_media(ctx, result, content=content, message=msg if ctx.interaction else None,
                                          filename=name, spoiler=spoiler,
                                          host_on_missing_permission=host_on_missing_permission)

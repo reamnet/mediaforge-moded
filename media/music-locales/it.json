@@ -5,6 +5,8 @@
   "NO_PERMISSION": "Non hai il permesso di usare questo bot.",
   "SONG_ADDED": "Aggiunto **{0}** alla coda.",
   "SONG_ADDED_NEXT": "Aggiunto **{0}** come prossimo brano.",
+  "PLAYLIST_ADDED": "Aggiunta la playlist **{0}** alla coda.",
+  "PLAYLIST_ADDED_NEXT": "Aggiunta la playlist **{0}** come prossima.",
   "NOTHING_PLAYING": "Non c'è nulla in riproduzione al momento.",
   "SONG_SKIPPED": "Saltato il brano corrente.",
   "STOPPED_PLAYBACK": "Riproduzione interrotta e coda svuotata.",

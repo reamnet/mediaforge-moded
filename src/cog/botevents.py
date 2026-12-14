@@ -29,7 +29,10 @@ class BotEventsCog(commands.Cog):
 
     @commands.Cog.listener()
     async def on_command(self, ctx: commands.Context):
-        if ctx.interaction:
+        if ctx.command.name in {"play", "gif", "togif", "gifurl", "videodl", "videoinfo"}:
+            # Signed attachment links should not be copied into bot logs.
+            command = f"{ctx.prefix}{ctx.command.qualified_name}"
+        elif ctx.interaction:
             command = f"/{ctx.command} {ctx.kwargs}"
         else:
             command = ctx.message.content

@@ -161,29 +161,34 @@ class TrackView(MusicView):
         super().__init__(cog, guild_id, owner_id=owner_id)
         self.tracks = list(tracks)
         self.player = player
+        self.page_size = 9 if player else 5
+        if player is None:
+            self.timeout = 1800
         self.page = 0
         self.rebuild()
 
     def rebuild(self):
         self.clear_items()
-        visible = self.tracks[self.page * 9:(self.page + 1) * 9]
+        visible = self.tracks[self.page * self.page_size:(self.page + 1) * self.page_size]
         key = "QUEUE_SELECT_PLACEHOLDER" if self.player else "SEARCH_SELECT_PLACEHOLDER"
         if visible:
             self.select(self.cog.t(key), [track.title for track in visible], self.choose)
-        if len(self.tracks) > 9:
+        if len(self.tracks) > self.page_size:
             self.button("◀", self.previous, disabled=self.page == 0)
-            self.button("▶", self.next, disabled=(self.page + 1) * 9 >= len(self.tracks))
+            self.button("▶", self.next, disabled=(self.page + 1) * self.page_size >= len(self.tracks))
         if self.player is None:
             self.button(self.cog.t("SEARCH_CANCEL"), self.cancel)
 
     def embed(self):
-        offset = self.page * 9
-        tracks = self.tracks[offset:offset + 9]
-        text = "\n".join(f"{offset + i + 1}. {plain(track.title)} · {plain(track.artist, 50)}"
+        offset = self.page * self.page_size
+        tracks = self.tracks[offset:offset + self.page_size]
+        text = "\n".join(f"{offset + i + 1}. {plain(track.title)} · {plain(track.artist, 50)} · {duration(track.length)}"
                          for i, track in enumerate(tracks))
         title = self.cog.t("QUEUE_HEADER", len(self.tracks)) if self.player else self.cog.t("SEARCH_RESULTS_TITLE")
         embed = discord.Embed(title=title, description=text, color=0x0099FF)
-        embed.set_footer(text=self.cog.t("QUEUE_PAGE_FOOTER", self.page + 1, (len(self.tracks) + 8) // 9))
+        pages = (len(self.tracks) + self.page_size - 1) // self.page_size
+        footer = "QUEUE_PAGE_FOOTER" if self.player else "SEARCH_PAGINATION_FOOTER"
+        embed.set_footer(text=self.cog.t(footer, self.page + 1, pages, len(self.tracks)))
         return embed
 
     async def previous(self, interaction):
@@ -192,7 +197,7 @@ class TrackView(MusicView):
         await interaction.response.edit_message(embed=self.embed(), view=self)
 
     async def next(self, interaction):
-        self.page = min((len(self.tracks) - 1) // 9, self.page + 1)
+        self.page = min((len(self.tracks) - 1) // self.page_size, self.page + 1)
         self.rebuild()
         await interaction.response.edit_message(embed=self.embed(), view=self)
 
@@ -201,14 +206,16 @@ class TrackView(MusicView):
         await interaction.response.edit_message(content=self.cog.t("SEARCH_CANCELLED"), embed=None, view=None)
 
     async def choose(self, interaction, index):
-        track = self.tracks[self.page * 9 + index]
+        track = self.tracks[self.page * self.page_size + index]
         await interaction.response.defer()
         if self.player:
             await self.cog.action(interaction.user, interaction.guild, "jump", track, expected=self.player)
             text = self.cog.t("QUEUE_JUMPED", plain(track.title))
         else:
             channel = self.cog.channel_for(interaction.user, interaction.guild)
-            await self.cog.service.enqueue(interaction.guild, channel, interaction.channel, [track])
+            player = await self.cog.service.enqueue(interaction.guild, channel, interaction.channel, [track])
+            if player.controller:
+                await self.cog.announce(player)
             text = self.cog.t("SONG_ADDED", plain(track.title))
         self.stop()
         await interaction.edit_original_response(content=text, embed=None, view=None)
@@ -218,8 +225,23 @@ class FilterView(MusicView):
     def __init__(self, cog, player):
         super().__init__(cog, player.guild_id)
         self.player = player
-        self.names = [*MUSIC_FILTERS, "reset"]
-        self.select(cog.t("FILTER_SELECT"), self.names, self.choose)
+        self.equalizers = False
+        self.rebuild()
+
+    def rebuild(self):
+        self.clear_items()
+        self.names = [key for key, (family, _) in MUSIC_FILTERS.items()
+                      if (family == "equalizer" and key != "bassboost") == self.equalizers]
+        if not self.equalizers:
+            self.names.append("reset")
+        labels = [name.replace("_", " ").title() for name in self.names]
+        self.select(self.cog.t("FILTER_SELECT"), labels, self.choose)
+        self.button("Effects" if self.equalizers else "EQ presets", self.switch)
+
+    async def switch(self, interaction):
+        self.equalizers = not self.equalizers
+        self.rebuild()
+        await interaction.response.edit_message(view=self)
 
     async def choose(self, interaction, index):
         await interaction.response.defer()
@@ -250,8 +272,6 @@ class PlayerView(MusicView):
                 player, key, value = await self.cog.action(interaction.user, interaction.guild, action,
                                                            expected=self.player)
                 await interaction.followup.send(self.cog.t(key, value), ephemeral=True)
-                if player.current and action != "stop" and interaction.message:
-                    await interaction.message.edit(embed=self.cog.player_embed(player), view=self)
             self.button(label, clicked)
 
 
@@ -313,6 +333,8 @@ class Music(commands.Cog):
     def __init__(self, bot, settings):
         self.bot = bot
         self.settings = settings
+        self.playloop.app_command.name = "loop"
+        self.playvolume.app_command.name = "volume"
         directory = Path(__file__).resolve().parents[2] / "media" / "music-locales"
         self.messages = json.loads((directory / "en.json").read_text(encoding="utf-8"))
         self.messages.update(json.loads((directory / f"{settings.language}.json").read_text(encoding="utf-8")))
@@ -370,18 +392,40 @@ class Music(commands.Cog):
         return player
 
     async def announce(self, player, *, failed=False):
-        if player.current or failed:
+        # Keep a single live controller per session, as in BeatDock.
+        async with player.controller_lock:
             try:
-                if failed:
-                    await player.text_channel.send(self.t("PLAYBACK_UNAVAILABLE"))
-                else:
-                    await player.text_channel.send(embed=self.player_embed(player), view=PlayerView(self, player))
+                if not player.current or self.service.players.get(player.guild_id) is not player:
+                    if player.controller:
+                        player.controller_view.stop()
+                        player.controller_view = None
+                        message, player.controller = player.controller, None
+                        try:
+                            await message.delete()
+                        except discord.NotFound:
+                            pass
+                    if failed:
+                        await player.text_channel.send(self.t("PLAYBACK_UNAVAILABLE"))
+                    return
+                embed = self.player_embed(player)
+                if player.controller:
+                    try:
+                        await player.controller.edit(embed=embed)
+                        return
+                    except discord.NotFound:
+                        player.controller_view.stop()
+                        player.controller_view = None
+                        player.controller = None
+                view = PlayerView(self, player)
+                view.timeout = None
+                player.controller = await player.text_channel.send(embed=embed, view=view)
+                player.controller_view = view
             except discord.HTTPException:
-                pass
+                logger.warning("Could not update the music controls.")
 
     def player_embed(self, player):
         track = player.current
-        embed = discord.Embed(title=self.t("NOW_PLAYING_TITLE"),
+        embed = discord.Embed(title=self.t("PAUSED" if player.paused else "NOW_PLAYING_TITLE"),
                               description=plain(track.title, 240) if track else self.t("NOTHING_PLAYING"),
                               color=0x0099FF)
         if track:
@@ -409,6 +453,8 @@ class Music(commands.Cog):
         async with player.lock:
             self.player_for(member, guild, expected=player)
             key = await self.change(player, name, value)
+        if name != "stop" and player.controller:
+            await self.announce(player)
         return player, key, value if value is not None else plain(player.current.title) if player.current else ""
 
     async def change(self, player, name, value):
@@ -485,9 +531,13 @@ class Music(commands.Cog):
             tracks, playlist = await self.service.load(self.service.identifier(source), ctx.author.id)
         if not tracks:
             raise MusicError("NO_RESULTS")
-        await self.service.enqueue(ctx.guild, channel, ctx.channel, tracks if playlist else tracks[:1], first=options.next)
-        title = f"{len(tracks)} tracks" if playlist else plain(tracks[0].title)
-        await ctx.send(self.t("SONG_ADDED_NEXT" if options.next else "SONG_ADDED", title))
+        player = await self.service.enqueue(ctx.guild, channel, ctx.channel, tracks if playlist else tracks[:1],
+                                            first=options.next)
+        if player.controller:
+            await self.announce(player)
+        title = (tracks[0].playlist_name or f"{len(tracks)} tracks") if playlist else tracks[0].title
+        key = "PLAYLIST_ADDED" if playlist else "SONG_ADDED"
+        await ctx.send(self.t(key + ("_NEXT" if options.next else ""), plain(title)))
 
     @commands.hybrid_command()
     async def search(self, ctx, *, query: str):
@@ -606,6 +656,16 @@ class Music(commands.Cog):
         await ctx.send("Use play, search, pause, skip, back, stop, queue, shuffle, clear, autoplay, filter, "
                        "nowplaying, or lyrics. Use music loop and music volume for playback settings.",
                        ephemeral=bool(ctx.interaction))
+
+    @commands.hybrid_command()
+    async def playloop(self, ctx):
+        """Cycle music repeat between off, track and queue."""
+        await self.respond_action(ctx, "loop")
+
+    @commands.hybrid_command()
+    async def playvolume(self, ctx, level: commands.Range[int, 1, 100]):
+        """Set playback volume from 1 to 100."""
+        await self.respond_action(ctx, "volume", level)
 
     @music.command(name="loop")
     async def music_loop(self, ctx):

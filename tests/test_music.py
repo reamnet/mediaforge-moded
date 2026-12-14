@@ -17,7 +17,7 @@ from discord.ext.commands.view import StringView
 
 from test_media_delivery import config  # Load the example configuration.
 from cog.status import StatusCog
-from commands.music import Music, MusicSettings, PlayOptions, play_source
+from commands.music import FilterView, Music, MusicSettings, PlayOptions, TrackView, play_source
 from core import database
 from core.music import LavalinkVoice, MusicError, MusicService, Player, Track
 from main import MyBot
@@ -69,6 +69,11 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
                         self.assertLessEqual(len(command.to_dict(bot.tree).get("options", [])), 25)
                     self.assertIsNotNone(bot.tree.get_command("gif"))
                     self.assertIsNotNone(bot.get_command("caption"))
+                    for name in ("loop", "volume"):
+                        self.assertEqual(bot.get_command(name).cog_name, "Editing")
+                        self.assertEqual(bot.tree.get_command(name).binding.qualified_name, "Music" if enabled else "Editing")
+                        if enabled:
+                            self.assertEqual(bot.tree.get_command("media" + name).binding.qualified_name, "Editing")
                     if enabled:
                         self.assertIsNotNone(bot.tree.get_command("captions").get_command("caption"))
                         for name in ("play", "stop", "shuffle"):
@@ -115,7 +120,7 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
         cog.channel_for = Mock(return_value="voice")
         cog.service.load_attachment = AsyncMock(return_value=track("song.flac"))
         cog.service.load = AsyncMock(return_value=([track("search")], False))
-        cog.service.enqueue = AsyncMock()
+        cog.service.enqueue = AsyncMock(return_value=SimpleNamespace(controller=None))
         for text, files, first in [("", [upload], False), (" --next true", [upload], True),
                                    (f" <{url}>", [], False), (" some song", [], False)]:
             with self.subTest(text=text):
@@ -128,6 +133,50 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cog.service.load_attachment.await_count, 3)
         cog.service.load_attachment.assert_awaited_with(url, 17)
         cog.service.load.assert_awaited_once_with("ytmsearch:some song", 17)
+
+    async def test_one_controller_updates_and_closes_with_session(self):
+        cog = Music(None, settings())
+        channel = SimpleNamespace(send=AsyncMock())
+        player = Player(SimpleNamespace(id=1), None, 80, False, channel, current=track("one"))
+        cog.service.players[1] = player
+        await cog.announce(player)
+        view = player.controller_view
+        message = player.controller
+        self.assertIsNone(view.timeout)
+        player.current = track("two")
+        await cog.announce(player)
+        channel.send.assert_awaited_once()
+        self.assertEqual(message.edit.await_args.kwargs["embed"].description, "two")
+        await cog.service.remove(player)
+        self.assertTrue(view.is_finished())
+        message.delete.assert_awaited_once()
+        self.assertIsNone(player.controller)
+
+    async def test_playlist_keeps_title_and_tracks(self):
+        service = MusicService(None, settings(), AsyncMock())
+        service.ready.set()
+        service.request = AsyncMock(return_value={"loadType": "playlist", "data": {
+            "info": {"name": "Road trip"}, "tracks": [{"encoded": "id", "info": {"title": "Song"}}]}})
+        songs, playlist = await service.load("url", 12)
+        self.assertTrue(playlist)
+        self.assertEqual(songs[0].playlist_name, "Road trip")
+        self.assertEqual(songs[0].requester, 12)
+
+    async def test_search_queue_and_filter_pages(self):
+        cog = Music(None, settings())
+        songs = [track(f"Song {i}") for i in range(12)]
+        player = Player(SimpleNamespace(id=1), None, 80, False, None)
+        interaction = SimpleNamespace(response=SimpleNamespace(edit_message=AsyncMock()))
+        for selection, count in ((TrackView(cog, 1, songs, owner_id=1), 5),
+                                 (TrackView(cog, 1, songs, player=player), 9)):
+            self.assertEqual(len(selection.children[0].options), count)
+            await selection.next(interaction)
+            self.assertEqual(selection.children[0].options[0].label, f"Song {count}")
+        filters = FilterView(cog, player)
+        self.assertIn("nightcore", filters.names)
+        await filters.switch(interaction)
+        self.assertIn("rock", filters.names)
+        self.assertNotIn("nightcore", filters.names)
 
     async def test_play_message_link_reply_and_previous_require_access(self):
         url = "https://media.discordapp.net/attachments/123/456/track.FLAC"

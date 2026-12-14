@@ -21,6 +21,11 @@ from processing.common import NonBugError
 from utils import tempfiles
 
 
+# Prefer streams Discord can play directly, then fall back to local transcoding.
+VIDEO_FORMATS = ("bestvideo[ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a][acodec^=mp4a]/"
+                 "best[ext=mp4][vcodec^=avc1][acodec^=mp4a]/bestvideo+bestaudio/best")
+
+
 async def run_worker(*args, timeout, directory=None, max_staging=None):
     # yt-dlp starts FFmpeg subprocesses. On POSIX give the entire job a kill boundary.
     options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
@@ -132,7 +137,10 @@ class VideoDownloader:
             return await run_worker(interpreter, "-m", "yt_dlp", "--ignore-config", "--no-playlist",
                                     "--playlist-items", "1", "--no-warnings", "--no-progress",
                                     "--socket-timeout", "30", "--default-search", "auto",
-                                    "--match-filters", "!is_live", *args, "--", source,
+                                    "--no-cache-dir", "--retries", "2", "--fragment-retries", "2",
+                                    "--extractor-retries", "2", "--file-access-retries", "1",
+                                    "--js-runtimes", "node", "--match-filters", "!is_live & !is_upcoming",
+                                    *args, "--", source,
                                     timeout=timeout, directory=directory, max_staging=max_staging)
         except (TimeoutError, OSError):
             raise NonBugError("The downloader timed out or could not start. Try again later.") from None
@@ -159,12 +167,12 @@ class VideoDownloader:
     async def download(self, source, form):
         limit = config.max_file_size
         preferred = limit if getattr(config, "media_host_url", None) else config.file_upload_limit
-        formats = "bestaudio" if form == "audio" else "(bestvideo+bestaudio/best)"
+        formats = "bestaudio" if form == "audio" else f"({VIDEO_FORMATS})"
         selection = f"{formats}[filesize_approx<{preferred}]/{formats}[filesize_approx<?{limit}]"
         with tempfile.TemporaryDirectory(dir=tempfiles.temp_dir, prefix="download-") as stage:
             directory = Path(stage)
-            output = await self.request(source, "--format", selection, "--format-sort", "+acodec:mp3:aac,+vcodec:h264",
-                                        "--merge-output-format", "mp4", "--max-filesize", str(limit),
+            output = await self.request(source, "--format", selection,
+                                        "--merge-output-format", "mp4/mkv", "--max-filesize", str(limit),
                                         "--output", str(directory / "result.%(ext)s"), "--print", "after_move:%(filepath)j",
                                         "--print", "after_move:%(title)j",
                                         timeout=getattr(config, "video_job_timeout", 300),

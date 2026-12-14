@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 import socket
+import subprocess
 import sys
 import tempfile
 import time
@@ -24,12 +25,15 @@ sys.modules["config"] = config
 spec.loader.exec_module(config)
 
 from commands.conversion import Conversion
-from core.delivery import prepare_media, send_media
+from core.delivery import discord_limit, prepare_media, send_media
 from core.media_host import MediaHost
 from core.process import process
 from processing.common import NonBugError
+from processing.ffmpeg.conversion import discord_mp4
 from processing.mediatype import VIDEO
-from utils.common import prefix_function
+from utils import tempfiles
+from utils.common import legacy_video_prefix, prefix_function
+from utils.scandiscord import video_download_source
 from utils.public_video import PublicResolver, public_http_url
 
 
@@ -199,9 +203,9 @@ class MediaDeliveryTests(unittest.IsolatedAsyncioTestCase):
                     patch("core.process.prepare_media", return_value=str(final)), \
                     patch("processing.ffmpeg.ffprobe.get_duration", return_value=3.5):
                 # Each Discord command has its own task-local temp file session.
-                await asyncio.create_task(process(self.ctx, AsyncMock(return_value=self.source), [], report_clip=True))
+                await asyncio.create_task(process(self.ctx, AsyncMock(return_value=self.source), [], clip_quality="medium"))
                 content = self.ctx.reply.await_args.args[0]
-                self.assertIn("1.23 MB · Clip: 3.50s · Processed in:", content)
+                self.assertIn("**Medium** · 1.23 MB · Clip: 3.50s\nProcessed in ", content)
                 self.assertEqual("Download hosted media" in content, hosted)
                 self.assertEqual("file" in self.ctx.reply.await_args.kwargs, not hosted)
 
@@ -227,6 +231,43 @@ class MediaDeliveryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class VideoCommandTests(unittest.IsolatedAsyncioTestCase):
+    def test_standalone_default_prefixes_and_upload_cap(self):
+        for name in ("get", "download", "dl", "vid", "info", "i", "details", "help", "commands",
+                     "cmds", "stats", "status", "cleanup"):
+            self.assertEqual(legacy_video_prefix(SimpleNamespace(content="?" + name)), "?")
+        for name in ("gif", "gifhelp", "gifstatus", "ping", "status"):
+            self.assertEqual(legacy_video_prefix(SimpleNamespace(content="!" + name)), "!")
+        self.assertIsNone(legacy_video_prefix(SimpleNamespace(content="?shutdown")))
+        ctx = SimpleNamespace(interaction=None, guild=SimpleNamespace(filesize_limit=30_000_000))
+        self.assertEqual(discord_limit(ctx), 20_000_000)
+        ctx.guild.filesize_limit = 10_000_000
+        self.assertEqual(discord_limit(ctx), 10_000_000)
+
+    async def test_download_reply_never_substitutes_unrelated_message(self):
+        message = SimpleNamespace(content="?get", attachments=[], embeds=[],
+                                  reference=SimpleNamespace(channel_id=2, message_id=30))
+        channel = SimpleNamespace(id=1, history=Mock(), fetch_message=AsyncMock())
+        ctx = SimpleNamespace(guild=None, message=message, channel=channel)
+        self.assertIsNone(await video_download_source(ctx))
+        channel.history.assert_not_called()
+        channel.fetch_message.assert_not_awaited()
+
+    async def test_download_normalizes_odd_dimensions_and_audio_for_discord(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(tempfiles, "temp_dir", directory):
+            source = Path(directory) / "fixture.mkv"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=165x97:r=12",
+                            "-f", "lavfi", "-i", "sine", "-t", "0.5", "-threads", "1", "-c:v", "ffv1",
+                            "-c:a", "pcm_s16le", str(source)], check=True)
+            async with tempfiles.TempFileSession():
+                output = await discord_mp4(str(source))
+                raw = Path(output).read_bytes()
+                self.assertLess(raw.index(b"moov"), raw.index(b"mdat"))
+                probe = subprocess.check_output(["ffprobe", "-v", "error", "-show_streams", "-of", "json", output])
+                video, audio = json.loads(probe)["streams"]
+                self.assertEqual((video["codec_name"], video["pix_fmt"]), ("h264", "yuv420p"))
+                self.assertEqual((video["width"], video["height"]), (166, 98))
+                self.assertEqual((audio["codec_name"], audio["profile"], audio["channels"]), ("aac", "LC", 2))
+
     async def test_gif_prefixes_use_previous_link_at_medium_by_default(self):
         bot = SimpleNamespace(user=SimpleNamespace(id=1))
         cog = Conversion(bot)

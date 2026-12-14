@@ -17,6 +17,7 @@ import processing.run_command
 import utils.discordmisc
 import utils.tempfiles
 from core import database
+from core.delivery import discord_limit
 from core.process import process
 from core.project import REPOSITORY_URL
 from processing.mediatype import IMAGE, GIF
@@ -163,8 +164,11 @@ class Other(commands.Cog, name="Other"):
         embed.add_field(name="Connected servers", value=str(len(self.bot.guilds)))
         if host := getattr(self.bot, "media_host", None):
             recent, archived = await host.storage_usage()
-            embed.add_field(name="Hosted storage", value=f"{recent / 1024**3:.2f} GiB hot, "
-                                                         f"{archived / 1024**3:.2f} GiB archived")
+            budget = f" / {host.hot_bytes / 1024**3:g} GiB" if host.archive_directory else ""
+            embed.add_field(name="SSD cache", value=f"{recent / 1024**3:.2f} GiB{budget}")
+            embed.add_field(name="HDD archive", value=f"{archived / 1024**3:.2f} GiB")
+        embed.add_field(name="Direct upload cap", value=f"{config.file_upload_limit / 1_000_000:g} MB "
+                        f"({discord_limit(ctx) / 1_000_000:g} MB here)")
         await ctx.reply(embed=embed)
 
     @commands.hybrid_command(aliases=["shard", "shardstats", "shardinfo"])
@@ -191,9 +195,14 @@ class Other(commands.Cog, name="Other"):
         """
         embed = discord.Embed(color=discord.Color(0xD262BA), title="MediaForge")
         permissions = discord.Permissions(379968)
-        if self.bot.get_cog("Music"):
+        if music := self.bot.get_cog("Music"):
             permissions.update(connect=True, speak=True)
-            embed.add_field(name="Music", value="Use /play or the music commands in the bot's help.")
+            status = "Connected" if music.service.connected else "Disconnected"
+            embed.add_field(name="Lavalink", value=status)
+            embed.add_field(name="Active players", value=str(len(music.service.players)))
+            embed.add_field(name="Servers", value=str(len(self.bot.guilds)))
+            embed.add_field(name="Uptime", value=f"{int(time.monotonic() - self.started_at):,} seconds")
+            embed.add_field(name="Gateway latency", value=f"{self.bot.latency * 1000:.0f} ms")
         invite = discord.utils.oauth_url(self.bot.application_id, permissions=permissions)
         embed.add_field(name="Add MediaForge to your server", value=invite)
         embed.add_field(name="MediaForge GitHub", value=REPOSITORY_URL)
@@ -259,6 +268,16 @@ class Other(commands.Cog, name="Other"):
         :param inquiry: the name of a command or command category. If none is provided, all categories are shown.
         :return: the help text if found
         """
+        if ctx.prefix == "?" and not inquiry and getattr(config, "video_legacy_prefixes", True):
+            await ctx.reply(
+                "`?download [url]` or `?get [url]` — download a video\n"
+                "`?info [url]` — show video information\n"
+                "Omit the URL to use an attachment, a reply, or the immediately preceding message.\n"
+                "`?stats` — storage usage and upload limits\n"
+                "`?cleanup yes` — delete hosted videos (configured administrators only)\n"
+                f"The upload limit here is {discord_limit(ctx) / 1_000_000:g} MB."
+            )
+            return
         prefix = await prefix_function(self.bot, ctx.message, True)
         # unspecified inquiry
         if inquiry is None:

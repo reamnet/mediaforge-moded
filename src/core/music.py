@@ -53,6 +53,7 @@ class Track:
     identifier: str
     artwork: str | None
     requester: int | None
+    playlist_name: str | None = None
 
     @classmethod
     def from_payload(cls, payload, requester=None):
@@ -86,6 +87,9 @@ class Player:
     idle_since: float | None = None
     empty_since: float | None = None
     failures: int = 0
+    controller: discord.Message | None = None
+    controller_view: discord.ui.View | None = None
+    controller_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     @property
     def guild_id(self):
@@ -398,7 +402,10 @@ class MusicService:
             raw = data["tracks"]
         else:
             return [], False
-        return [Track.from_payload(track, requester) for track in raw[:self.settings.queue_limit]], kind == "playlist"
+        tracks = [Track.from_payload(track, requester) for track in raw[:self.settings.queue_limit]]
+        if tracks and kind == "playlist":
+            tracks[0].playlist_name = (data.get("info") or {}).get("name")
+        return tracks, kind == "playlist"
 
     async def enqueue(self, guild, channel, text_channel, tracks, *, first=False):
         created = False
@@ -543,8 +550,8 @@ class MusicService:
                 with suppress(MusicError):
                     player.queue.extend(await self.recommendations(track, player))
             await self.play_pending(player)
-        if failed and not player.current:
-            await self.on_track(player, failed=True)
+        if not player.current:
+            await self.on_track(player, failed=failed)
 
     async def disconnected(self, player, voice):
         async with player.lock:
@@ -553,6 +560,8 @@ class MusicService:
 
     async def remove(self, player, *, gateway=True):
         self.players.pop(player.guild_id, None)
+        if player.controller or player.controller_lock.locked():
+            await self.on_track(player)
         try:
             if self.connected:
                 with suppress(MusicError):
