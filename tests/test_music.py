@@ -185,13 +185,19 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
         channel.permissions_for.return_value = SimpleNamespace(view_channel=True, read_message_history=True)
         channel.fetch_message = AsyncMock(return_value=message)
         async def history(**kwargs):
+            yield SimpleNamespace(attachments=[], content="Command $paly does not exist")
+            yield SimpleNamespace(attachments=[SimpleNamespace(url="https://example.com/file.jpg")])
             yield message
+            self.fail("Search went past the latest audio file")
         channel.history.side_effect = history
         ctx = SimpleNamespace(guild=SimpleNamespace(id=1, get_channel_or_thread=Mock(return_value=channel)),
                               author=SimpleNamespace(id=17), interaction=None, channel=channel,
                               message=SimpleNamespace(reference=None))
         self.assertEqual(await play_source(ctx, None, ""), url)
-        channel.history.assert_called_once_with(limit=1, before=ctx.message)
+        channel.history.assert_called_once_with(limit=50, before=ctx.message)
+        ctx.interaction = True
+        self.assertEqual(await play_source(ctx, None, ""), url)
+        ctx.interaction = None
         ctx.message.reference = SimpleNamespace(channel_id=123, message_id=77)
         self.assertEqual(await play_source(ctx, None, ""), url)
         channel.fetch_message.assert_awaited_once_with(77)
@@ -204,6 +210,20 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(MusicError, "AUDIO_MESSAGE"):
                 await play_source(ctx, None, source)
         channel.fetch_message.assert_not_awaited()
+
+    async def test_play_searches_for_approved_music_links_only(self):
+        url = "https://www.youtube.com/watch?v=oHg5SJYRHA0"
+        channel = Mock(spec=discord.VoiceChannel, id=123)
+        channel.permissions_for.return_value = SimpleNamespace(view_channel=True, read_message_history=True)
+
+        async def history(**kwargs):
+            yield SimpleNamespace(attachments=[], content="https://example.org/other")
+            yield SimpleNamespace(attachments=[], content=url)
+
+        channel.history.side_effect = history
+        ctx = SimpleNamespace(author=SimpleNamespace(id=17), channel=channel, message=SimpleNamespace(reference=None))
+        service = MusicService(None, settings(), AsyncMock())
+        self.assertEqual(await play_source(ctx, None, "", service=service), url)
 
     async def test_signed_audio_checks_origin_and_header_before_lavalink(self):
         url = "https://cdn.discordapp.com/attachments/123/456/my%20song.flac?ex=ab&is=12&hm=45"

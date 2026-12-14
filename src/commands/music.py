@@ -22,6 +22,7 @@ from core.clogs import logger
 from core.music import MusicError, MusicService, discord_audio_url
 from core.project import REPOSITORY_URL
 from processing.common import NonBugError
+from utils.scandiscord import message_urls, recent_messages
 
 MUSIC_FILTERS = {
     "bassboost": ("equalizer", (.2, .15, .08, .03)),
@@ -280,7 +281,7 @@ class PlayOptions(commands.FlagConverter, prefix="--", delimiter=" ", case_insen
     next: bool = commands.flag(default=False, description="Place the result at the front of the queue.")
 
 
-async def play_source(ctx, file, query):
+async def play_source(ctx, file, query, *, service=None):
     query = query.strip().removeprefix("<").removesuffix(">")
     if file is not None:
         if query or not discord_audio_url(file.url):
@@ -298,10 +299,8 @@ async def play_source(ctx, file, query):
         if guild_id != ctx.guild.id:
             raise MusicError("AUDIO_MESSAGE")
         channel = ctx.guild.get_channel_or_thread(channel_id)
-    elif ctx.interaction:
-        raise MusicError("AUDIO_REQUIRED")
     elif ctx.message.reference:
-        if ctx.message.reference.channel_id != channel.id:
+        if ctx.message.reference.channel_id != channel.id or ctx.message.reference.message_id is None:
             raise MusicError("AUDIO_MESSAGE")
         message_id = ctx.message.reference.message_id
 
@@ -313,17 +312,31 @@ async def play_source(ctx, file, query):
     if (isinstance(channel, discord.Thread) and channel.is_private()
             and not permissions.manage_threads and not channel.get_member(ctx.author.id)):
         raise MusicError("AUDIO_MESSAGE")
-    try:
-        if message_id:
-            message = await channel.fetch_message(message_id)
-        else:
-            message = await anext(channel.history(limit=1, before=ctx.message), None)
-    except discord.HTTPException:
-        raise MusicError("AUDIO_MESSAGE") from None
-    if message:
+
+    def audio_url(message):
         for attachment in message.attachments:
             if discord_audio_url(attachment.url):
                 return attachment.url
+        for url in message_urls(message):
+            if discord_audio_url(url):
+                return url
+            if service is not None:
+                try:
+                    return service.identifier(url)
+                except MusicError:
+                    continue
+        return None
+
+    try:
+        if message_id is not None:
+            if url := audio_url(await channel.fetch_message(message_id)):
+                return url
+        else:
+            async for message in recent_messages(ctx):
+                if url := audio_url(message):
+                    return url
+    except discord.HTTPException:
+        raise MusicError("AUDIO_MESSAGE") from None
     raise MusicError("AUDIO_REQUIRED")
 
 
@@ -523,7 +536,7 @@ class Music(commands.Cog):
         channel = self.channel_for(ctx.author, ctx.guild)
         if ctx.interaction:
             await ctx.defer()
-        source = await play_source(ctx, file, options.query)
+        source = await play_source(ctx, file, options.query, service=self.service)
         if discord_audio_url(source):
             tracks = [await self.service.load_attachment(source, ctx.author.id)]
             playlist = False

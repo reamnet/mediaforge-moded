@@ -41,6 +41,7 @@ class HostedFileResponse(web.FileResponse):
             # Check the file while it is pinned against archival or cleanup.
             if self.check_gif and await asyncio.to_thread(is_gif, self._path):
                 self.content_type = "image/gif"
+                self.headers["Cache-Control"] = "public, max-age=3600"
                 self.headers["Content-Disposition"] = self.headers["Content-Disposition"].replace(
                     "attachment", "inline", 1)
             return await super().prepare(request)

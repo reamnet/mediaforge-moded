@@ -16,7 +16,6 @@ from urllib.parse import urlsplit
 
 import aiohttp
 import discord
-from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -31,10 +30,10 @@ from core.media_host import MediaHost
 from core.process import process
 from processing.common import NonBugError
 from processing.ffmpeg.conversion import discord_mp4
-from processing.mediatype import VIDEO
+from processing.mediatype import AUDIO, GIF, IMAGE, VIDEO
 from utils import tempfiles
 from utils.common import legacy_video_prefix, prefix_function
-from utils.scandiscord import video_download_source
+from utils.scandiscord import imagesearch, video_download_source
 from utils.public_video import PublicResolver, public_http_url
 
 
@@ -200,10 +199,11 @@ class MediaDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.source.write_bytes(payload)
         with patch("config.file_upload_limit", 1):
             await send_media(self.ctx, self.source, filename="video-medium.gif")
-        url = self.download_url(self.ctx.reply.await_args.args[0].split()[-1])
+        url = self.download_url(self.ctx.reply.await_args.args[0].splitlines()[-2])
         async with self.client.head(url) as result:
             self.assertEqual(result.content_type, "image/gif")
             self.assertTrue(result.headers["Content-Disposition"].startswith("inline;"))
+            self.assertEqual(result.headers["Cache-Control"], "public, max-age=3600")
         async with self.client.get(url) as result:
             self.assertEqual(result.content_type, "image/gif")
             self.assertEqual(await result.read(), payload)
@@ -211,10 +211,8 @@ class MediaDeliveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_spoilers_and_renamed_files_do_not_get_gif_embeds(self):
         for spoiler in (True, False):
             self.source.write_bytes(b"GIF87a" if spoiler else self.payload)
-            with patch("config.file_upload_limit", 1), patch("core.delivery.GIF_PREVIEW_BYTES", 1), \
-                    patch("core.delivery.gif_preview") as preview:
+            with patch("config.file_upload_limit", 1):
                 await send_media(self.ctx, self.source, filename="clip.gif", spoiler=spoiler)
-                preview.assert_not_awaited()
             content = self.ctx.reply.await_args.args[0]
             self.assertIn("||<https://" if spoiler else " <https://", content)
             url = self.download_url(content.split("<")[1].split(">")[0])
@@ -222,52 +220,49 @@ class MediaDeliveryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result.content_type, "application/octet-stream")
                 self.assertTrue(result.headers["Content-Disposition"].startswith("attachment;"))
 
-    async def test_large_gif_includes_animated_sample_and_full_link(self):
+    async def test_large_gif_posts_only_the_original_named_link(self):
         gif = self.root / "test.gif"
         await asyncio.to_thread(subprocess.run, [
             "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=400x240:r=12:d=2",
             "-threads", "1", str(gif)], check=True)
-        limit = gif.stat().st_size - 1
+        for message in (None, SimpleNamespace(edit=AsyncMock())):
+            with patch("config.file_upload_limit", gif.stat().st_size - 1):
+                await send_media(self.ctx, gif, content="**Original**", filename="Beach day.gif", message=message)
+            if message:
+                kwargs = message.edit.await_args.kwargs
+                self.assertEqual(kwargs["attachments"], [])
+                self.assertNotIn("embed", kwargs)
+                content = kwargs["content"]
+            else:
+                self.assertEqual(self.ctx.reply.await_args.kwargs, {})
+                content = self.ctx.reply.await_args.args[0]
+            self.assertIn("**Original**\n**Beach day.gif**", content)
+            self.assertIn("direct-upload limit", content)
+            url = content.splitlines()[-2]
+            self.assertTrue(url.endswith("/Beach%20day.gif"))
+            async with self.client.get(self.download_url(url)) as result:
+                self.assertEqual(await result.read(), gif.read_bytes())
 
-        async def check_preview(content, *, file, embed):
-            self.assertLessEqual(file.fp.getbuffer().nbytes, limit)
-            with Image.open(file.fp) as image:
-                self.assertEqual(image.format, "GIF")
-                self.assertGreater(image.n_frames, 1)
-                self.assertLessEqual(max(image.size), 320)
-
-        self.ctx.reply.side_effect = check_preview
-        with patch("config.file_upload_limit", limit), patch("core.delivery.GIF_PREVIEW_BYTES", 1):
-            await send_media(self.ctx, gif, content="**Medium**")
-        call = self.ctx.reply.await_args
-        self.assertTrue(call.args[0].startswith("**Medium**\n"))
-        embed = call.kwargs["embed"]
-        self.assertEqual(embed.url, call.args[0].split()[-1])
-        self.assertEqual(embed.image.url, "attachment://preview.gif")
-        self.assertEqual(call.kwargs["file"].filename, "preview.gif")
-        async with self.client.get(self.download_url(embed.url)) as result:
-            self.assertEqual(await result.read(), gif.read_bytes())
-
-    async def test_gif_preview_on_interactions_and_failure_fallbacks(self):
+    async def test_gif_tries_discord_up_to_configured_cutoff_then_hosts_on_rejection(self):
         self.source.write_bytes(b"GIF89a" + self.payload)
-        message = SimpleNamespace(edit=AsyncMock())
-        self.ctx.interaction = SimpleNamespace(filesize_limit=10)
-        denied = discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), {"code": 50013})
-        with patch("core.delivery.GIF_PREVIEW_BYTES", 1), \
-                patch("core.delivery.gif_preview", side_effect=[b"GIF89a", TimeoutError()]):
-            message.edit.side_effect = [denied, None, None]
-            await send_media(self.ctx, self.source, filename="video.gif", message=message)
+        self.ctx.interaction = SimpleNamespace(filesize_limit=1)
+        for status, reason in [(403, "denied"), (413, "too large")]:
+            failure = discord.HTTPException(SimpleNamespace(status=status, reason="Rejected"), "Rejected")
+            message = SimpleNamespace(edit=AsyncMock(side_effect=[failure, None]))
+            with patch("config.file_upload_limit", self.source.stat().st_size):
+                await send_media(self.ctx, self.source, filename="beach.gif", message=message)
             first, fallback = message.edit.await_args_list
-            self.assertEqual(first.kwargs["attachments"][0].filename, "preview.gif")
-            self.assertEqual(first.kwargs["embed"].image.url, "attachment://preview.gif")
-            self.assertEqual(fallback.kwargs, {"content": first.kwargs["content"], "attachments": []})
-            await send_media(self.ctx, self.source, filename="video.gif", message=message)
-            self.assertEqual(message.edit.await_args.kwargs["attachments"], [])
-            self.assertIn(" https://", message.edit.await_args.kwargs["content"])
+            self.assertEqual(first.kwargs["attachments"][0].filename, "beach.gif")
+            self.assertEqual(fallback.kwargs["attachments"], [])
+            self.assertIn(reason, fallback.kwargs["content"])
+            self.assertIn("\nhttps://", fallback.kwargs["content"])
 
     async def test_gif_reports_delivered_size_for_attachments_and_links(self):
         final = self.root / "final.gif"
-        final.write_bytes(bytes(1_230_000))
+        final.write_bytes(b"GIF89a" + bytes(1_230_000 - 6))
+        status = AsyncMock()
+        status.edit.return_value = status
+        self.ctx.reply.return_value = status
         for hosted in (False, True):
             with self.subTest(hosted=hosted), patch("config.file_upload_limit", 1 if hosted else 2_000_000), \
                     patch("processing.ffmpeg.conversion.allreencode", return_value=self.source), \
@@ -275,10 +270,33 @@ class MediaDeliveryTests(unittest.IsolatedAsyncioTestCase):
                     patch("processing.ffmpeg.ffprobe.get_duration", return_value=3.5):
                 # Each Discord command has its own task-local temp file session.
                 await asyncio.create_task(process(self.ctx, AsyncMock(return_value=self.source), [], clip_quality="medium"))
-                content = self.ctx.reply.await_args.args[0]
+                response = status.edit.await_args.kwargs
+                content = response["content"]
                 self.assertIn("**Medium** · 1.23 MB · Clip: 3.50s\nProcessed in ", content)
-                self.assertEqual("Download hosted media" in content, hosted)
-                self.assertEqual("file" in self.ctx.reply.await_args.kwargs, not hosted)
+                self.assertEqual("Hosted because" in content, hosted)
+                self.assertEqual(bool(response["attachments"]), not hosted)
+                status.delete.assert_not_awaited()
+
+    async def test_gif_link_uses_download_title_without_query_or_temp_name(self):
+        video = tempfiles.TempFile(str(self.source))
+        video.mt = VIDEO
+        final = self.root / "random.gif"
+        final.write_bytes(b"GIF89a" + self.payload)
+        status = AsyncMock()
+        status.edit.return_value = status
+        self.ctx.reply.return_value = status
+        with patch("config.file_upload_limit", 1), \
+                patch("processing.ffmpeg.ensuresize.ensureduration", return_value=video), \
+                patch("processing.ffmpeg.ffprobe.is_apng", return_value=False), \
+                patch("processing.ffmpeg.conversion.allreencode", return_value=str(final)), \
+                patch("processing.ffmpeg.ffprobe.get_duration", return_value=3.5):
+            await asyncio.create_task(process(
+                self.ctx, AsyncMock(return_value=str(final)), [[VIDEO]], clip_quality="original", resize=False,
+                video_loader=AsyncMock(return_value=(video, "My big clip (1)"))))
+        content = status.edit.await_args.kwargs["content"]
+        self.assertIn("**My big clip (1).gif**", content)
+        self.assertIn("/My%20big%20clip%20%281%29.gif", content)
+        self.assertNotIn("random", content)
 
     async def test_unrelated_discord_failure_is_not_retried(self):
         http = SimpleNamespace(status=403, reason="Forbidden")
@@ -347,7 +365,7 @@ class VideoCommandTests(unittest.IsolatedAsyncioTestCase):
         previous = SimpleNamespace(attachments=[], content=f"Watch <{url}>")
 
         async def history(*, limit, before):
-            self.assertEqual(limit, 1)
+            self.assertEqual(limit, 50)
             self.assertIs(before, message)
             yield previous
 
@@ -378,10 +396,78 @@ class VideoCommandTests(unittest.IsolatedAsyncioTestCase):
         channel.fetch_message.assert_awaited_once_with(2)
         cog.convert_gif.assert_awaited_with(ctx, None, quality="original", url=reply.content)
 
-    async def test_gif_stops_at_previous_message_without_video(self):
+    async def test_gif_download_and_info_find_trim_result_past_errors_and_other_media(self):
+        clip = Mock(spec=discord.Attachment, content_type="video/mp4", filename="Trim result.mp4",
+                    url="https://cdn.discordapp.com/attachments/1/2/Trim%20result.mp4")
+        image = SimpleNamespace(content_type="image/png", filename="photo.png", url="photo")
+        async def history(*, limit, before):
+            self.assertEqual(limit, 50)
+            self.assertIs(before, command)
+            yield SimpleNamespace(content="Command $gfi does not exist", attachments=[], embeds=[])
+            yield SimpleNamespace(content="$gfi", attachments=[], embeds=[])
+            yield SimpleNamespace(content="https://example.org/readme", attachments=[image], embeds=[])
+            yield SimpleNamespace(content="", attachments=[clip], embeds=[], author=SimpleNamespace(bot=True))
+            self.fail("Search went past the most recent matching result")
+
+        command = SimpleNamespace(content="$gif", attachments=[], reference=None, embeds=[])
+        ctx = SimpleNamespace(message=command, channel=SimpleNamespace(history=history), guild=None)
+        cog = Conversion(None)
+        cog.convert_gif = AsyncMock()
+        await cog.gif.callback(cog, ctx)
+        cog.convert_gif.assert_awaited_once_with(ctx, clip, quality="medium")
+        self.assertEqual(await video_download_source(ctx), clip.url)
+        self.assertEqual(await imagesearch(ctx, inputs=[[VIDEO, GIF, AUDIO]]), [clip.url])
+
+    async def test_search_matches_multiple_inputs_and_skips_used_attachments(self):
+        def attachment(filename):
+            return SimpleNamespace(content_type=None, filename=filename, url=filename)
+        used = attachment("used.mp4")
+        command = SimpleNamespace(attachments=[used], reference=None, embeds=[])
+        async def history(**kwargs):
+            for name in ("notes.pdf", "sound.flac", "image.png", "clip.webm", "older.mp4"):
+                yield SimpleNamespace(attachments=[attachment(name)], embeds=[])
+        ctx = SimpleNamespace(message=command, channel=SimpleNamespace(history=history), guild=None)
+        self.assertEqual(await imagesearch(ctx, ignore=[used], inputs=[[VIDEO, AUDIO], [AUDIO]]),
+                         ["clip.webm", "sound.flac"])
+        self.assertEqual(await imagesearch(ctx, ignore=[used], inputs=[[VIDEO], [VIDEO]]),
+                         ["clip.webm", "older.mp4"])
+        self.assertEqual(await imagesearch(ctx, inputs=[[IMAGE]]), ["image.png"])
+
+    async def test_search_respects_history_permissions_and_empty_reply(self):
+        command = SimpleNamespace(attachments=[], reference=None, embeds=[], content="$gif")
+        permissions = SimpleNamespace(view_channel=True, read_message_history=False)
+        empty = SimpleNamespace(id=2, attachments=[], embeds=[], content="oops")
+        channel = SimpleNamespace(id=1, permissions_for=Mock(return_value=permissions), history=Mock(),
+                                  fetch_message=AsyncMock(return_value=empty))
+        ctx = SimpleNamespace(message=command, channel=channel, guild=True, author=object())
+        self.assertIsNone(await video_download_source(ctx))
+        self.assertEqual(await imagesearch(ctx), [])
+        permissions.read_message_history = True
+        command.reference = SimpleNamespace(channel_id=1, message_id=2)
+        self.assertEqual(await imagesearch(ctx), [])
+        self.assertEqual(await imagesearch(ctx, inputs=[[VIDEO], [AUDIO]]), [])
+        self.assertIsNone(await video_download_source(ctx))
+        channel.history.assert_not_called()
+
+    async def test_slash_gif_uses_latest_supported_page_before_older_attachment(self):
+        url = "https://www.youtube.com/watch?v=oHg5SJYRHA0"
+        async def history(**kwargs):
+            yield SimpleNamespace(content="oops", attachments=[], embeds=[])
+            yield SimpleNamespace(content=url, attachments=[], embeds=[])
+            self.fail("Search went past a supported video page")
+        command = SimpleNamespace(content="", attachments=[], reference=None, embeds=[])
+        ctx = SimpleNamespace(message=command, channel=SimpleNamespace(history=history), guild=None,
+                              interaction=True, defer=AsyncMock())
+        cog = Conversion(None)
+        with patch("commands.conversion.process") as run:
+            await cog.convert_gif(ctx, quality="original")
+        ctx.defer.assert_awaited_once()
+        self.assertEqual(run.await_args.kwargs["video_loader"].args, (url,))
+
+    async def test_gif_no_matching_video(self):
         async def history(**kwargs):
             yield SimpleNamespace(attachments=[], content="no video", embeds=[])
-            self.fail("GIF lookup went past the immediately preceding message")
+            yield SimpleNamespace(attachments=[], content="!gfi", embeds=[])
 
         message = SimpleNamespace(content="!gif", attachments=[], reference=None, embeds=[])
         ctx = SimpleNamespace(message=message, channel=SimpleNamespace(history=history), guild=None)
@@ -394,7 +480,7 @@ class VideoCommandTests(unittest.IsolatedAsyncioTestCase):
         cog.downloader.download = AsyncMock()
         url = "https://example.com/video.mp4"
         with patch("commands.conversion.save_public_video", side_effect=["file.mp4", NonBugError("too large")]):
-            self.assertEqual(await cog.download_gif_video(url), "file.mp4")
+            self.assertEqual(await cog.download_gif_video(url), ("file.mp4", "video"))
             with self.assertRaisesRegex(NonBugError, "too large"):
                 await cog.download_gif_video(url)
         cog.downloader.download.assert_not_awaited()
@@ -407,7 +493,7 @@ class VideoCommandTests(unittest.IsolatedAsyncioTestCase):
         response = SimpleNamespace(status=200, headers={}, content_type="text/html")
         with patch("aiohttp.ClientSession.get") as get:
             get.return_value.__aenter__.return_value = response
-            self.assertEqual(await cog.download_gif_video(url), "file.mp4")
+            self.assertEqual(await cog.download_gif_video(url), ("file.mp4", "Video title"))
         cog.check_video_source.assert_awaited_once_with(url)
         cog.downloader.download.assert_awaited_once_with(url, "video")
 

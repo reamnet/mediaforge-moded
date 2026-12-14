@@ -31,7 +31,6 @@ from utils import scandiscord
 from utils.common import prefix_function
 from utils.dpy import UnicodeEmojisConverter
 from utils.public_video import PublicResolver, public_http_url, save_public_video
-from utils.tempfiles import reserve_tempfile, GifvUrl
 
 
 class Conversion(commands.Cog, name="Conversion"):
@@ -124,14 +123,17 @@ class Conversion(commands.Cog, name="Conversion"):
     async def download_gif_video(self, url):
         direct = await save_public_video(url)
         if direct is not None:
-            return direct
+            return direct, Path(unquote(urlsplit(url).path)).stem
         await self.check_video_source(url)
-        video, _ = await self.downloader.download(url, "video")
-        return video
+        return await self.downloader.download(url, "video")
 
     async def convert_gif(self, ctx, video=None, quality=None, start=0, duration=None, url=None):
         if video is not None and url:
             raise NonBugError("Choose either a video attachment or a URL.")
+        if video is None and not url:
+            if ctx.interaction:
+                await ctx.defer()
+            video, url = await self.find_gif_source(ctx)
         loader = partial(self.download_gif_video, url) if url else None
         async with self.video_slot(ctx):
             if quality is None and not start and duration is None:
@@ -205,6 +207,8 @@ class Conversion(commands.Cog, name="Conversion"):
         :param videourl: A URL or search term. Leave empty to use media from the conversation.
         :param videoformat: download audio or video.
         """
+        if ctx.interaction and not videourl:
+            await ctx.defer()
         videourl = videourl.strip().strip("<>") if videourl else await scandiscord.video_download_source(ctx)
         if not videourl:
             raise NonBugError("Paste a video URL, attach a video, or reply to a message containing one.")
@@ -249,12 +253,12 @@ class Conversion(commands.Cog, name="Conversion"):
     @commands.hybrid_command(aliases=["downloadinfo"])
     async def videoinfo(self, ctx, url: str | None = None):
         """Shows source video metadata without downloading the media."""
+        if ctx.interaction:
+            await ctx.defer()
         source = (url.strip().strip("<>") if url else await scandiscord.video_download_source(ctx))
         if not source:
             raise NonBugError("Paste a video URL or reply to a message containing one.")
         async with self.video_slot(ctx):
-            if ctx.interaction:
-                await ctx.defer()
             await self.check_video_source(source)
             data = await queue.enqueue(self.downloader.info(source))
         embed = discord.Embed(title=str(data.get("title") or "Video")[:256], color=discord.Color.blue())
@@ -281,6 +285,13 @@ class Conversion(commands.Cog, name="Conversion"):
         :param url: Public video file or page supported by yt-dlp.
         """
         await self.convert_gif(ctx, video, quality or ("medium" if url else None), start, duration, url)
+
+    @staticmethod
+    async def find_gif_source(ctx):
+        source = await scandiscord.video_source(ctx)
+        if source is None:
+            raise NonBugError("No matching video found. Attach a video, paste a video URL, or reply to one.")
+        return (None, source) if isinstance(source, str) else (source, None)
 
     @commands.command()
     async def gif(self, ctx, *, options: str = ""):
@@ -317,12 +328,9 @@ class Conversion(commands.Cog, name="Conversion"):
         if "url" in parsed:
             video = scandiscord.video_attachment(ctx.message)
         else:
-            video = await scandiscord.video_source(ctx)
-            if video is None:
-                raise NonBugError("Attach a video, paste a video URL, or reply to a message containing one.")
-            if isinstance(video, str):
-                parsed["url"] = video
-                video = None
+            video, url = await self.find_gif_source(ctx)
+            if url:
+                parsed["url"] = url
         await self.convert_gif(ctx, video, **parsed)
 
     @commands.hybrid_command()
@@ -336,7 +344,8 @@ class Conversion(commands.Cog, name="Conversion"):
     async def gifhelp(self, ctx):
         """Shows examples for attachment and URL GIF commands."""
         prefix = await prefix_function(self.bot, ctx.message, True)
-        await ctx.reply("Use !gif or $gif with an attachment, in a reply, or directly after a video or link. "
+        await ctx.reply("Use !gif or $gif with an attachment, a link, or a reply. "
+                        f"Otherwise I look for the latest video in the last {scandiscord.HISTORY_LIMIT} messages. "
                         f"Try {prefix}gif <URL> high 12 6 for a 6-second clip starting at 12 seconds. "
                         "Video links can be direct files or pages supported by yt-dlp. "
                         "Quality: low, medium (default), high, original. "
@@ -408,12 +417,9 @@ class Conversion(commands.Cog, name="Conversion"):
 
         :param ctx: discord context
         """
-        file = await scandiscord.imagesearch(ctx)
+        file = await scandiscord.imagesearch(ctx, gifv_only=True)
         if file:
-            if isinstance(file[0], GifvUrl):
-                await ctx.send(file[0])
-            else:
-                await ctx.send(f"{config.emojis['x']} This media is not a gifv.")
+            await ctx.send(file[0])
         else:
             await ctx.send(f"{config.emojis['x']} No media found.")
 

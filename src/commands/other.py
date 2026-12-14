@@ -272,7 +272,7 @@ class Other(commands.Cog, name="Other"):
             await ctx.reply(
                 "`?download [url]` or `?get [url]` — download a video\n"
                 "`?info [url]` — show video information\n"
-                "Omit the URL to use an attachment, a reply, or the immediately preceding message.\n"
+                "Omit the URL to use an attachment, a reply, or the latest video in this channel.\n"
                 "`?stats` — storage usage and upload limits\n"
                 "`?cleanup yes` — delete hosted videos (configured administrators only)\n"
                 f"The upload limit here is {discord_limit(ctx) / 1_000_000:g} MB."

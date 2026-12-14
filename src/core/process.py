@@ -2,8 +2,9 @@ import asyncio
 import inspect
 import os
 import typing
+from pathlib import Path
 from time import monotonic
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import discord
 from discord.ext import commands
@@ -26,7 +27,7 @@ async def process(ctx: commands.Context, func: callable, inputs: list, *args,
                   slashfiles: list[discord.Attachment] | None = None,
                   resize=True, expectimage=True, uploadresult=True, run_parallel=False, spoiler=False,
                   name: str | None = None,
-                  video_loader: typing.Callable[[], typing.Awaitable[utils.tempfiles.TempFile]] | None = None,
+                  video_loader: typing.Callable[[], typing.Awaitable[tuple[utils.tempfiles.TempFile, str]]] | None = None,
                   host_on_missing_permission=False, clip_quality: str | None = None, **kwargs):
     """
     The core function of the bot. Gathers media and sends it to the proper function.
@@ -40,7 +41,7 @@ async def process(ctx: commands.Context, func: callable, inputs: list, *args,
     :param expectimage: is func() supposed to return a result? if true, it expects an image. if false, can use a
         string.
     :param uploadresult: if true, uploads the result automatically.
-    :param video_loader: fetch a single video inside the job's queue and temporary file session
+    :param video_loader: fetch a video and its source title inside the job queue and temporary file session
     :param run_parallel: for sync functions only, run without blocking
     :return: filename of processed media
     """
@@ -70,8 +71,10 @@ async def process(ctx: commands.Context, func: callable, inputs: list, *args,
     try:
         async with utils.tempfiles.TempFileSession():
             # get media from channel
+            source_title = None
             if video_loader is not None:
-                files = [await queue.enqueue(video_loader())]
+                video, source_title = await queue.enqueue(video_loader())
+                files = [video]
             elif inputs:
                 if isinstance(slashfiles, discord.Attachment):
                     slashfiles = [slashfiles]
@@ -86,7 +89,9 @@ async def process(ctx: commands.Context, func: callable, inputs: list, *args,
                 if missing_file_count > 0:
                     # search for any missing
                     # pass the slashfiles so if we get attachments via the param via a text command, we can ignore them
-                    searched_urls = await imagesearch(ctx, missing_file_count, [s for s in slashfiles if s is not None])
+                    missing_inputs = [accepted for accepted, url in zip(inputs, urls) if url is None]
+                    searched_urls = await imagesearch(ctx, ignore=[s for s in slashfiles if s is not None],
+                                                      inputs=missing_inputs)
                     if len(searched_urls) < missing_file_count:
                         urls = []
                     else:
@@ -94,6 +99,12 @@ async def process(ctx: commands.Context, func: callable, inputs: list, *args,
                         urls = [url if url is not None else next(found) for url in urls]
                 # spoiler if needed
                 spoiler = spoiler or any([urlparse(u).path.split("/")[-1].startswith("SPOILER_") for u in urls])
+                if urls:
+                    source = urlparse(urls[0])
+                    if slashfiles and slashfiles[0]:
+                        source_title = Path(slashfiles[0].filename).stem
+                    elif source.hostname in {"cdn.discordapp.com", "media.discordapp.net"}:
+                        source_title = Path(unquote(source.path)).stem
                 files = await saveurls(urls)
             else:
                 files = []
@@ -170,15 +181,25 @@ async def process(ctx: commands.Context, func: callable, inputs: list, *args,
                         logger.info("Uploading...")
                         await updatestatus("Preparing delivery...")
                         content = ""
+                        # Carry attachment names through video edits such as $trim and into GIF links.
+                        if not name and source_title and (clip_quality or Path(result).suffix.lower() == ".mp4"):
+                            title = "".join(c if c.isalnum() or c in " .-_()" else "_" for c in source_title)
+                            title = title.encode()[:200].decode(errors="ignore").strip(" .")
+                            if title:
+                                name = title + (".gif" if clip_quality else ".mp4")
                         if clip_quality:
                             length = await processing.ffmpeg.ffprobe.get_duration(result)
                             size_mb = os.path.getsize(result) / 1_000_000
                             content = (f"**{clip_quality.title()}** · {size_mb:.2f} MB · Clip: {length:.2f}s"
                                        f"\nProcessed in {monotonic() - started:.2f}s")
                             name = name or f"video-{clip_quality}.gif"
-                        await send_media(ctx, result, content=content, message=msg if ctx.interaction else None,
+                        # Complete GIF jobs in the original progress reply, as in Video2Gif.
+                        delivery_message = msg if ctx.interaction or clip_quality else None
+                        await send_media(ctx, result, content=content, message=delivery_message,
                                          filename=name, spoiler=spoiler,
                                          host_on_missing_permission=host_on_missing_permission)
+                        if delivery_message is not None:
+                            msg = None
 
             else:  # no media found but media expected
                 logger.info("No media found.")

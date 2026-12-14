@@ -59,7 +59,6 @@ class Preset:
 PRESETS = {
     # MediaForge effects preserve the source timing, transparency and loop count.
     "standard": Preset(None, None, 256, "bayer:bayer_scale=3"),
-    "preview": Preset(320, 8, 96, "bayer:bayer_scale=3"),
     "low": Preset(480, 10, 96, "bayer:bayer_scale=3"),
     "medium": Preset(720, 15, 128, "sierra2_4a"),
     "high": Preset(1080, 24, 256, "sierra2_4a"),

@@ -231,10 +231,10 @@ the bot uses many external CLI programs for media processing.
 
 ## Oversized downloads behind a reverse proxy
 
-Set `media_host_url` in `config.py` and restart MediaForge. The bot starts an internal HTTP listener and posts a download link when the processed file exceeds the smaller of `file_upload_limit` and Discord's available attachment limit. The example configuration uses 20 MB (20,000,000 bytes). Existing configurations keep their current limit. Files within the limit are attached as usual. With hosting disabled, the bot still tries to shrink oversized media to fit Discord.
+Set `media_host_url` in `config.py` and restart MediaForge. The bot starts an internal HTTP listener and posts a download link for oversized results. GIFs use the configured cutoff and fall back to hosting if Discord rejects the upload. Other formats also check Discord's advertised limit before uploading. The example configuration uses 20 MB (20,000,000 bytes). Existing configurations keep their current limit. Files within the limit are attached as usual. With hosting disabled, the bot still tries to shrink oversized media to fit Discord.
 
 ```python
-file_upload_limit = 20 * 1024**2
+file_upload_limit = 20_000_000
 media_host_url = "https://media.example.com"
 media_host_bind = "127.0.0.1"
 media_host_port = 8090
@@ -265,7 +265,7 @@ docker run -it --cap-add SYS_NICE --name mediaforge \
 
 Create `config.py` from the example and set your token before running that command. If the proxy runs in another container on the same Docker network, point it at `http://mediaforge:8090` and omit the host port mapping. Keep both writable storage directories separate from each other and the bot's temporary directory. Keep both volumes across container replacements.
 
-Anyone with a link can download the file until you manually remove it, even outside the original Discord channel. If upgrading, remove the obsolete `media_host_ttl_seconds` setting. Files still on disk keep their existing URLs. Keep proxy caching disabled. `way_too_big_size` caps result size and `max_file_size` caps incoming downloads.
+Anyone with a link can download the file until you manually remove it, even outside the original Discord channel. If upgrading, remove the obsolete `media_host_ttl_seconds` setting. Files still on disk keep their existing URLs. Keep proxy caching disabled. As in the standalone GIF bot, public GIF responses allow clients to cache the animation for up to an hour. `way_too_big_size` caps result size and `max_file_size` caps incoming downloads.
 
 Each new hosted file adds one JSON line to `hosted-media-logs/uploads.jsonl` by default. The entry records the UTC upload time, filename, size, media ID, Discord user, server, channel, and command. Server fields are empty for DMs. The bot keeps the audit log indefinitely and does not serve it over HTTP. Older files have no backfilled audit entries.
 
@@ -286,11 +286,13 @@ Configure the merged features in the same MediaForge `config.py`. Docker's **Edi
 | Uptime and storage usage | `?stats`, `?status`, `/stats`, `$status`, and `$ping` for gateway latency. |
 | Remove hosted downloader videos | `?cleanup yes`, `/cleanup confirmation:yes` or `$cleanup yes`. Restricted to IDs in `media_host_admin_ids`. |
 
-Send `!gif` or `$gif` with a video attachment, paste a link after the command, or reply to a video or link. With no source or reply, the bot checks only the immediately preceding message. It downloads direct video files and uses yt-dlp for supported video pages and streams in the same command.
+Media commands use the files you supply first. Reply to a message to select its media. Without a target, commands such as `$trim`, `$reverse`, and `$caption` scan up to 50 earlier messages in the current channel for compatible media. Commands with multiple inputs look for each missing file type. You and the bot need **Read Message History** for lookup.
 
-Quality defaults to `medium` for both prefixes and the right-click action. Choose `low`, `medium`, `high`, or `original`. For example, use `!gif high` after a video or `$gif https://example.com/clip.mp4 original start=4 duration=3` for a three-second clip. Existing frame and FPS limits apply. With `media_host_url` configured, GIFs above the attachment limit (20 MB by default, or Discord's lower limit) get a hosted download link.
+Send `!gif` or `$gif` with a video attachment, paste a link after the command, or reply to a video or link. With no source or reply, the bot checks up to 50 earlier messages in the same channel, newest first. It skips chat, command errors, and incompatible attachments, including when the last video was a bot result such as `$trim`. It downloads direct video files and uses yt-dlp for supported video pages and streams in the same command.
 
-For hosted GIFs over 6 MB, MediaForge includes an animated preview of the first six seconds or less, up to 320 pixels on the longest side. Click **Open full GIF** for the original. Grant the bot **Embed Links** and **Attach Files** in the channel. If the preview fails, the bot still posts the link. Spoilers stay hidden and have no preview.
+Quality defaults to `medium` for both prefixes and the right-click action. Choose `low`, `medium`, `high`, or `original`. For example, use `!gif high` after a video or `$gif https://example.com/clip.mp4 original start=4 duration=3` for a three-second clip. Existing frame and FPS limits apply. With `media_host_url` configured, MediaForge uploads GIFs up to `file_upload_limit` (20 MB by default) directly to Discord. It hosts the original result if it exceeds that cutoff or Discord refuses the attachment due to size or permissions.
+
+The GIF reply shows the source filename or video title when available and a direct link under `/media/` for hosted files. The server sends the complete GIF inline at the chosen quality. Discord decides whether to animate the link and may show only a link for very large files. Grant the bot **Embed Links** and **Attach Files** in the channel. Spoiler links stay hidden.
 
 ### Parallel GIF conversion
 
@@ -300,7 +302,7 @@ The defaults apply to existing installs. In `config.py`, `gif_workers = 6` contr
 
 Parallel GIF encoding runs on the CPU. FFmpeg also tries hardware decoding automatically when a supported device is available. For VA-API in Docker on Linux, check for `/dev/dri/renderD128` on the host and uncomment the `devices` lines in `compose.music.yaml` before recreating MediaForge. CPU-only hosts need no changes.
 
-Use `?help`, `?commands` or `?cmds` for [Discord Download Bot](https://github.com/reamnet/Discord-Download-bot/tree/4945bd7) commands. Downloads and metadata lookup take an explicit URL or use the invoking message, its same-channel reply, or the immediately preceding message. Message lookup requires Read Message History. Video downloads are normalized to H.264/AAC MP4 and can use a hosted video player with a poster, a download link, and Discord preview metadata. All new player, media, and poster routes live under `/media/`. The existing Nginx location handles them. For a Discord embed, the configured HTTPS origin must be accessible to Discord and the bot needs Embed Links.
+Use `?help`, `?commands` or `?cmds` for [Discord Download Bot](https://github.com/reamnet/Discord-Download-bot/tree/4945bd7) commands. Downloads and metadata lookup take an explicit URL or use the invoking message, its same-channel reply, or the latest video in the previous 50 messages. Message lookup requires Read Message History. Video downloads are normalized to H.264/AAC MP4 and can use a hosted video player with a poster, a download link, and Discord preview metadata. All new player, media, and poster routes live under `/media/`. The existing Nginx location handles them. For a Discord embed, the configured HTTPS origin must be accessible to Discord and the bot needs Embed Links.
 
 ### Video limits, archival, and updates
 
@@ -351,7 +353,7 @@ MediaForge includes BeatDock-style music playback on the same Discord bot accoun
 | `/filter`, `/nowplaying`, `/lyrics` | `$filter`, `$nowplaying`, `$lyrics` | Audio effects and EQ presets, track controls, and LRCLIB lyrics. |
 | `/invite`, `/music about` | `$invite`, `$music about` | Invite with voice permissions and check Lavalink status. |
 
-Join a voice channel and attach a FLAC, MP3, WAV, Ogg or other supported audio file to `$play`, or use the `file` option in `/play`. You can also reply to the upload, send `$play` immediately after it, or paste a Discord attachment link or a message link from the same server. Both you and the bot need access to the message history. If a temporary file link expires, use the message link to get a fresh one.
+Join a voice channel and attach a FLAC, MP3, WAV, Ogg or other supported audio file to `$play`, or use the `file` option in `/play`. You can also reply to the upload, use `$play` or `/play` without a source to find the latest supported audio attachment or music link in the last 50 messages, or paste a Discord attachment link or a message link from the same server. Both you and the bot need access to the message history. If a temporary file link expires, use the message link to get a fresh one.
 
 The bundled private Lavalink node enables its HTTP source for Discord audio. If upgrading, recreate Lavalink to reload `docker/music/application.yml`, then run `$sync` to register the new slash option. For external nodes, enable the HTTP source only on a trusted private node. Attachment playback is disabled when public node discovery is enabled.
 
