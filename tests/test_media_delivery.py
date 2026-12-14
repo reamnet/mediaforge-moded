@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 import discord
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -193,6 +194,76 @@ class MediaDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.ctx.reply.side_effect = [discord.Forbidden(response, {"code": 50013}), None]
         await send_media(self.ctx, self.source, host_on_missing_permission=True)
         self.assertIn("https://media.example.com/media/", self.ctx.reply.call_args.args[0])
+
+    async def test_hosted_gif_link_allows_inline_display(self):
+        payload = b"GIF89a" + self.payload
+        self.source.write_bytes(payload)
+        with patch("config.file_upload_limit", 1):
+            await send_media(self.ctx, self.source, filename="video-medium.gif")
+        url = self.download_url(self.ctx.reply.await_args.args[0].split()[-1])
+        async with self.client.head(url) as result:
+            self.assertEqual(result.content_type, "image/gif")
+            self.assertTrue(result.headers["Content-Disposition"].startswith("inline;"))
+        async with self.client.get(url) as result:
+            self.assertEqual(result.content_type, "image/gif")
+            self.assertEqual(await result.read(), payload)
+
+    async def test_spoilers_and_renamed_files_do_not_get_gif_embeds(self):
+        for spoiler in (True, False):
+            self.source.write_bytes(b"GIF87a" if spoiler else self.payload)
+            with patch("config.file_upload_limit", 1), patch("core.delivery.GIF_PREVIEW_BYTES", 1), \
+                    patch("core.delivery.gif_preview") as preview:
+                await send_media(self.ctx, self.source, filename="clip.gif", spoiler=spoiler)
+                preview.assert_not_awaited()
+            content = self.ctx.reply.await_args.args[0]
+            self.assertIn("||<https://" if spoiler else " <https://", content)
+            url = self.download_url(content.split("<")[1].split(">")[0])
+            async with self.client.get(url) as result:
+                self.assertEqual(result.content_type, "application/octet-stream")
+                self.assertTrue(result.headers["Content-Disposition"].startswith("attachment;"))
+
+    async def test_large_gif_includes_animated_sample_and_full_link(self):
+        gif = self.root / "test.gif"
+        await asyncio.to_thread(subprocess.run, [
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=400x240:r=12:d=2",
+            "-threads", "1", str(gif)], check=True)
+        limit = gif.stat().st_size - 1
+
+        async def check_preview(content, *, file, embed):
+            self.assertLessEqual(file.fp.getbuffer().nbytes, limit)
+            with Image.open(file.fp) as image:
+                self.assertEqual(image.format, "GIF")
+                self.assertGreater(image.n_frames, 1)
+                self.assertLessEqual(max(image.size), 320)
+
+        self.ctx.reply.side_effect = check_preview
+        with patch("config.file_upload_limit", limit), patch("core.delivery.GIF_PREVIEW_BYTES", 1):
+            await send_media(self.ctx, gif, content="**Medium**")
+        call = self.ctx.reply.await_args
+        self.assertTrue(call.args[0].startswith("**Medium**\n"))
+        embed = call.kwargs["embed"]
+        self.assertEqual(embed.url, call.args[0].split()[-1])
+        self.assertEqual(embed.image.url, "attachment://preview.gif")
+        self.assertEqual(call.kwargs["file"].filename, "preview.gif")
+        async with self.client.get(self.download_url(embed.url)) as result:
+            self.assertEqual(await result.read(), gif.read_bytes())
+
+    async def test_gif_preview_on_interactions_and_failure_fallbacks(self):
+        self.source.write_bytes(b"GIF89a" + self.payload)
+        message = SimpleNamespace(edit=AsyncMock())
+        self.ctx.interaction = SimpleNamespace(filesize_limit=10)
+        denied = discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), {"code": 50013})
+        with patch("core.delivery.GIF_PREVIEW_BYTES", 1), \
+                patch("core.delivery.gif_preview", side_effect=[b"GIF89a", TimeoutError()]):
+            message.edit.side_effect = [denied, None, None]
+            await send_media(self.ctx, self.source, filename="video.gif", message=message)
+            first, fallback = message.edit.await_args_list
+            self.assertEqual(first.kwargs["attachments"][0].filename, "preview.gif")
+            self.assertEqual(first.kwargs["embed"].image.url, "attachment://preview.gif")
+            self.assertEqual(fallback.kwargs, {"content": first.kwargs["content"], "attachments": []})
+            await send_media(self.ctx, self.source, filename="video.gif", message=message)
+            self.assertEqual(message.edit.await_args.kwargs["attachments"], [])
+            self.assertIn(" https://", message.edit.await_args.kwargs["content"])
 
     async def test_gif_reports_delivered_size_for_attachments_and_links(self):
         final = self.root / "final.gif"

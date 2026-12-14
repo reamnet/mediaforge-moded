@@ -21,14 +21,15 @@ from aiohttp import web
 
 import config
 from core.clogs import logger
-from core.video_preview import watch_page
+from core.video_preview import is_gif, watch_page
 
 
 class HostedFileResponse(web.FileResponse):
-    def __init__(self, host, token, path, headers):
+    def __init__(self, host, token, path, headers, *, check_gif=False):
         super().__init__(path, headers=headers)
         self.host = host
         self.token = token
+        self.check_gif = check_gif
         host.readers[token] += 1
 
     def _get_file_path_stat_encoding(self, accept_encoding):
@@ -37,6 +38,11 @@ class HostedFileResponse(web.FileResponse):
 
     async def prepare(self, request):
         try:
+            # Check the file while it is pinned against archival or cleanup.
+            if self.check_gif and await asyncio.to_thread(is_gif, self._path):
+                self.content_type = "image/gif"
+                self.headers["Content-Disposition"] = self.headers["Content-Disposition"].replace(
+                    "attachment", "inline", 1)
             return await super().prepare(request)
         finally:
             self.host.readers[self.token] -= 1
@@ -301,11 +307,13 @@ class MediaHost:
     async def download(self, request):
         token = request.match_info["token"]
         path = self.find_file(token, "download")
-        return self.attachment(path, request.match_info["filename"], token)
+        filename = request.match_info["filename"]
+        check_gif = filename.lower().endswith(".gif") and not filename.startswith("SPOILER_")
+        return self.attachment(path, filename, token, check_gif=check_gif)
 
-    def attachment(self, path, filename, token):
+    def attachment(self, path, filename, token, *, check_gif=False):
         encoded = quote(filename.replace("/", "_").replace("\\", "_"), safe="")
-        return HostedFileResponse(self, token, path, headers={
+        return HostedFileResponse(self, token, path, check_gif=check_gif, headers={
             "Content-Type": "application/octet-stream",
             "Content-Disposition": f"attachment; filename*=UTF-8''{encoded}",
             "Cache-Control": "private, no-store",

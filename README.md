@@ -290,6 +290,8 @@ Send `!gif` or `$gif` with a video attachment, paste a link after the command, o
 
 Quality defaults to `medium` for both prefixes and the right-click action. Choose `low`, `medium`, `high`, or `original`. For example, use `!gif high` after a video or `$gif https://example.com/clip.mp4 original start=4 duration=3` for a three-second clip. Existing frame and FPS limits apply. With `media_host_url` configured, GIFs above the attachment limit (20 MB by default, or Discord's lower limit) get a hosted download link.
 
+For hosted GIFs over 6 MB, MediaForge includes an animated preview of the first six seconds or less, up to 320 pixels on the longest side. Click **Open full GIF** for the original. Grant the bot **Embed Links** and **Attach Files** in the channel. If the preview fails, the bot still posts the link. Spoilers stay hidden and have no preview.
+
 ### Parallel GIF conversion
 
 All GIF encoding uses the parallel converter adapted from [Discord-Video2Gif-Bot v1.4.1](https://github.com/reamnet/Discord-Video2Gif-Bot/tree/5a27910) with its [imported MIT notice](src/processing/ffmpeg/LICENSE.video2gif). FFmpeg prepares a shared palette and counts frames, then up to six processes encode sections. MediaForge joins the compressed frames and preserves their delays. It uses fewer processes for short clips and retries with one encoder if the sections cannot be joined safely.

@@ -1,10 +1,34 @@
-"""Browser playback and Discord preview metadata for hosted MP4 files."""
+"""Browser playback and Discord previews for hosted media."""
 
+import asyncio
+from dataclasses import replace
 from html import escape
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from processing.ffmpeg.ffprobe import get_resolution
+from processing.ffmpeg.parallel_gif import GifSettings, convert
 from processing.run_command import run_command
 from utils.tempfiles import reserve_tempfile
+
+
+GIF_PREVIEW_BYTES = 6_000_000
+
+
+def is_gif(path):
+    # The filename in a hosted URL is user-editable.
+    with open(path, "rb") as source:
+        return source.read(6) in (b"GIF87a", b"GIF89a")
+
+
+async def gif_preview(path, limit):
+    """Keep the original on the media host and send a bounded animated sample to Discord."""
+    settings = replace(GifSettings.from_config(), max_output_bytes=min(GIF_PREVIEW_BYTES, limit))
+    with TemporaryDirectory(prefix="gif-preview-") as directory:
+        preview = Path(directory) / "preview.gif"
+        async with asyncio.timeout(15):
+            await convert(Path(path), preview, "preview", 0, 6, settings)
+            return await asyncio.to_thread(preview.read_bytes)
 
 
 async def prepare_preview(video):
