@@ -2,6 +2,12 @@ server:
   port: 2333
   address: 0.0.0.0
 
+# Discord attachment URLs include temporary access signatures.
+logging:
+  level:
+    lavalink.server.player.AudioLoaderRestHandler: WARN
+    lavalink.server.io.RequestLoggingFilter: WARN
+
 plugins:
   youtube:
     enabled: true
@@ -32,7 +38,7 @@ lavalink:
       bandcamp: true
       twitch: true
       vimeo: true
-      http: false
+      http: true
       local: false
     youtubePlaylistLoadLimit: 3
     playerUpdateInterval: 2

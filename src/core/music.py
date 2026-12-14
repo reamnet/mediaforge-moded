@@ -26,6 +26,23 @@ class MusicError(Exception):
         self.key = key
 
 
+def discord_audio_url(value):
+    # Keep the original query string intact for Discord's signed downloads.
+    return len(value) <= 2048 and re.fullmatch(
+        r"https://(?:cdn\.discordapp\.com|media\.discordapp\.net)/attachments/[0-9]+/[0-9]+/"
+        r"[^/?#\s<>\\]+\.(?:flac|mp3|wav|ogg|oga|opus|m4a|aac|webm|mp4)(?:\?[^#\s<>]*)?",
+        value, re.IGNORECASE | re.ASCII,
+    ) is not None
+
+
+def audio_header(data):
+    # Lavalink can follow playlist entries. Only pass binary media to its HTTP source.
+    return (data.startswith((b"fLaC", b"ID3", b"OggS", b"\x1aE\xdf\xa3"))
+            or data[4:8] == b"ftyp"
+            or (data.startswith(b"RIFF") and data[8:12] == b"WAVE")
+            or (data[0] == 0xff and data[1] & 0xe0 == 0xe0))
+
+
 @dataclass
 class Track:
     encoded: str
@@ -348,6 +365,26 @@ class MusicService:
                 raise MusicError("QUERY_NOT_ALLOWED")
             return str(url)
         return f"{self.settings.search_platform}:{query}"
+
+    async def load_attachment(self, url, requester):
+        if not discord_audio_url(url):
+            raise MusicError("AUDIO_REQUIRED")
+        if self.settings.public_nodes:
+            raise MusicError("AUDIO_PRIVATE_NODE")
+        try:
+            async with self.public_http.get(URL(url, encoded=True), allow_redirects=False,
+                                            headers={"Range": "bytes=0-11", "Accept-Encoding": "identity"}) as response:
+                if response.status not in {200, 206} or not audio_header(await response.content.readexactly(12)):
+                    raise MusicError("AUDIO_UNAVAILABLE")
+        except (aiohttp.ClientError, asyncio.IncompleteReadError, TimeoutError, NonBugError, ValueError):
+            raise MusicError("AUDIO_UNAVAILABLE") from None
+        tracks, playlist = await self.load(url, requester)
+        if playlist or len(tracks) != 1:
+            raise MusicError("AUDIO_UNAVAILABLE")
+        track = tracks[0]
+        if track.title in {"Unknown", "Unknown title", url}:
+            track.title = URL(url).name
+        return track
 
     async def load(self, identifier, requester=None):
         await self.wait_ready()

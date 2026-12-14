@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import random
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from yarl import URL
 import config
 from core import database
 from core.clogs import logger
-from core.music import MusicError, MusicService
+from core.music import MusicError, MusicService, discord_audio_url
 from core.project import REPOSITORY_URL
 from processing.common import NonBugError
 
@@ -255,8 +256,55 @@ class PlayerView(MusicView):
 
 
 class PlayOptions(commands.FlagConverter, prefix="--", delimiter=" ", case_insensitive=True):
-    query: str = commands.flag(positional=True, description="URL or search terms to play.")
+    query: str = commands.flag(positional=True, default="", description="Song, URL or Discord message link.")
     next: bool = commands.flag(default=False, description="Place the result at the front of the queue.")
+
+
+async def play_source(ctx, file, query):
+    query = query.strip().removeprefix("<").removesuffix(">")
+    if file is not None:
+        if query or not discord_audio_url(file.url):
+            raise MusicError("AUDIO_REQUIRED")
+        return file.url
+
+    channel = ctx.channel
+    message_id = None
+    if query:
+        link = re.fullmatch(r"https://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/channels/"
+                            r"([0-9]{1,20})/([0-9]{1,20})/([0-9]{1,20})/?(?:\?\S*)?", query)
+        if not link:
+            return query
+        guild_id, channel_id, message_id = map(int, link.groups())
+        if guild_id != ctx.guild.id:
+            raise MusicError("AUDIO_MESSAGE")
+        channel = ctx.guild.get_channel_or_thread(channel_id)
+    elif ctx.interaction:
+        raise MusicError("AUDIO_REQUIRED")
+    elif ctx.message.reference:
+        if ctx.message.reference.channel_id != channel.id:
+            raise MusicError("AUDIO_MESSAGE")
+        message_id = ctx.message.reference.message_id
+
+    if channel is None or not isinstance(channel, discord.abc.Messageable):
+        raise MusicError("AUDIO_MESSAGE")
+    permissions = channel.permissions_for(ctx.author)
+    if not permissions.view_channel or not permissions.read_message_history:
+        raise MusicError("AUDIO_MESSAGE")
+    if (isinstance(channel, discord.Thread) and channel.is_private()
+            and not permissions.manage_threads and not channel.get_member(ctx.author.id)):
+        raise MusicError("AUDIO_MESSAGE")
+    try:
+        if message_id:
+            message = await channel.fetch_message(message_id)
+        else:
+            message = await anext(channel.history(limit=1, before=ctx.message), None)
+    except discord.HTTPException:
+        raise MusicError("AUDIO_MESSAGE") from None
+    if message:
+        for attachment in message.attachments:
+            if discord_audio_url(attachment.url):
+                return attachment.url
+    raise MusicError("AUDIO_REQUIRED")
 
 
 class Music(commands.Cog):
@@ -423,12 +471,18 @@ class Music(commands.Cog):
         await ctx.send(self.t(key, result), ephemeral=bool(ctx.interaction))
 
     @commands.hybrid_command()
-    async def play(self, ctx, *, options: PlayOptions):
-        """Play a link or search. Set next to place the result at the front."""
+    @discord.app_commands.describe(file="Audio attachment, such as FLAC or MP3.")
+    async def play(self, ctx, file: discord.Attachment | None = None, *, options: PlayOptions):
+        """Play an audio attachment, Discord message link, music URL or search. Use --next true to play next."""
         channel = self.channel_for(ctx.author, ctx.guild)
         if ctx.interaction:
             await ctx.defer()
-        tracks, playlist = await self.service.load(self.service.identifier(options.query), ctx.author.id)
+        source = await play_source(ctx, file, options.query)
+        if discord_audio_url(source):
+            tracks = [await self.service.load_attachment(source, ctx.author.id)]
+            playlist = False
+        else:
+            tracks, playlist = await self.service.load(self.service.identifier(source), ctx.author.id)
         if not tracks:
             raise MusicError("NO_RESULTS")
         await self.service.enqueue(ctx.guild, channel, ctx.channel, tracks if playlist else tracks[:1], first=options.next)

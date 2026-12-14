@@ -8,15 +8,16 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import discord
 from aiohttp import web
 from discord.ext import commands
+from discord.ext.commands.view import StringView
 
 from test_media_delivery import config  # Load the example configuration.
 from cog.status import StatusCog
-from commands.music import Music, MusicSettings, PlayOptions
+from commands.music import Music, MusicSettings, PlayOptions, play_source
 from core import database
 from core.music import LavalinkVoice, MusicError, MusicService, Player, Track
 from main import MyBot
@@ -97,11 +98,86 @@ class MusicTests(unittest.IsolatedAsyncioTestCase):
             for name in commands_expected:
                 self.assertIsNotNone(bot.get_command(name), name)
                 self.assertIsNotNone(bot.tree.get_command(name), name)
-            self.assertEqual([p.name for p in bot.tree.get_command("play").parameters], ["query", "next"])
+            params = bot.tree.get_command("play").parameters
+            self.assertEqual([p.name for p in params], ["file", "query", "next"])
+            self.assertEqual(params[0].type, discord.AppCommandOptionType.attachment)
+            self.assertFalse(any(p.required for p in params))
             self.assertIsNotNone(bot.get_command("music volume"))
             self.assertIsNotNone(bot.tree.get_command("music").get_command("loop"))
             flags = PlayOptions.parse_flags("A song name --next true")
             self.assertEqual(flags, {"query": ["A song name"], "next": ["true"]})
+
+    async def test_play_parses_bare_upload_signed_url_and_search(self):
+        url = "https://cdn.discordapp.com/attachments/123/456/song.flac?ex=abcd&is=1234&hm=4567"
+        upload = SimpleNamespace(url=url)
+        cog = Music(None, settings())
+        cog.play.cog = cog
+        cog.channel_for = Mock(return_value="voice")
+        cog.service.load_attachment = AsyncMock(return_value=track("song.flac"))
+        cog.service.load = AsyncMock(return_value=([track("search")], False))
+        cog.service.enqueue = AsyncMock()
+        for text, files, first in [("", [upload], False), (" --next true", [upload], True),
+                                   (f" <{url}>", [], False), (" some song", [], False)]:
+            with self.subTest(text=text):
+                ctx = SimpleNamespace(view=StringView(text), message=SimpleNamespace(attachments=files),
+                                      command=cog.play, interaction=None, author=SimpleNamespace(id=17),
+                                      guild=1, channel=2, send=AsyncMock())
+                await cog.play._parse_arguments(ctx)
+                await cog.play.callback(*ctx.args, **ctx.kwargs)
+                self.assertEqual(cog.service.enqueue.await_args.kwargs["first"], first)
+        self.assertEqual(cog.service.load_attachment.await_count, 3)
+        cog.service.load_attachment.assert_awaited_with(url, 17)
+        cog.service.load.assert_awaited_once_with("ytmsearch:some song", 17)
+
+    async def test_play_message_link_reply_and_previous_require_access(self):
+        url = "https://media.discordapp.net/attachments/123/456/track.FLAC"
+        message = SimpleNamespace(attachments=[SimpleNamespace(url=url)])
+        channel = Mock(spec=discord.VoiceChannel, id=123)
+        channel.permissions_for.return_value = SimpleNamespace(view_channel=True, read_message_history=True)
+        channel.fetch_message = AsyncMock(return_value=message)
+        async def history(**kwargs):
+            yield message
+        channel.history.side_effect = history
+        ctx = SimpleNamespace(guild=SimpleNamespace(id=1, get_channel_or_thread=Mock(return_value=channel)),
+                              author=SimpleNamespace(id=17), interaction=None, channel=channel,
+                              message=SimpleNamespace(reference=None))
+        self.assertEqual(await play_source(ctx, None, ""), url)
+        channel.history.assert_called_once_with(limit=1, before=ctx.message)
+        ctx.message.reference = SimpleNamespace(channel_id=123, message_id=77)
+        self.assertEqual(await play_source(ctx, None, ""), url)
+        channel.fetch_message.assert_awaited_once_with(77)
+        link = "https://discord.com/channels/1/123/99"
+        self.assertEqual(await play_source(ctx, None, link), url)
+        channel.fetch_message.assert_awaited_with(99)
+        channel.fetch_message.reset_mock()
+        channel.permissions_for.return_value.read_message_history = False
+        for source in (link, "", "https://discord.com/channels/2/123/99"):
+            with self.assertRaisesRegex(MusicError, "AUDIO_MESSAGE"):
+                await play_source(ctx, None, source)
+        channel.fetch_message.assert_not_awaited()
+
+    async def test_signed_audio_checks_origin_and_header_before_lavalink(self):
+        url = "https://cdn.discordapp.com/attachments/123/456/my%20song.flac?ex=ab&is=12&hm=45"
+        service = MusicService(None, settings(), AsyncMock())
+        response = SimpleNamespace(status=206, content=SimpleNamespace(readexactly=AsyncMock()))
+        manager = AsyncMock()
+        manager.__aenter__.return_value = response
+        service.public_http = SimpleNamespace(get=Mock(return_value=manager))
+        service.load = AsyncMock(return_value=([track("Unknown title")], False))
+        for invalid in (url.replace("com/", "com.example.org/"), url.replace("attachments", "other"),
+                        url.replace(".flac", ".m3u8"), url.replace("https:", "http:")):
+            with self.assertRaises(MusicError):
+                await service.load_attachment(invalid, 17)
+        service.public_http.get.assert_not_called()
+        response.content.readexactly.return_value = b"#EXTM3U\nhttp"
+        with self.assertRaisesRegex(MusicError, "AUDIO_UNAVAILABLE"):
+            await service.load_attachment(url, 17)
+        service.load.assert_not_awaited()
+        response.content.readexactly.return_value = b"fLaC" + bytes(8)
+        result = await service.load_attachment(url, 17)
+        self.assertFalse(service.public_http.get.call_args.kwargs["allow_redirects"])
+        service.load.assert_awaited_once_with(url, 17)
+        self.assertEqual(result.title, "my song.flac")
 
     async def test_external_settings_can_be_read_from_existing_config(self):
         with patch.dict(os.environ, clear=True), patch.object(config, "music_lavalink_url",

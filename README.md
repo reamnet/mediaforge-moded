@@ -321,7 +321,7 @@ MediaForge includes BeatDock-style music playback on the same Discord bot accoun
 
 | Slash | Regular command | Behavior |
 | --- | --- | --- |
-| `/play` | `$play song or URL` | Play a track or playlist. Use `next:True` or append `--next true` to move it to the front. |
+| `/play` | `$play` with an audio file or `$play song or URL` | Play a file, track or playlist. Use `next:True` or append `--next true` to move it to the front. |
 | `/search` | `$search song or URL` | Browse results and select a track. |
 | `/pause`, `/skip`, `/back`, `/stop` | `$pause`, `$skip`, `$back`, `$stop` | Pause or resume, change tracks, or stop and disconnect. |
 | `/queue`, `/shuffle`, `/clear` | `$queue`, `$shuffle`, `$clear` | Browse the queue, jump to a track, shuffle, or clear. |
@@ -330,6 +330,10 @@ MediaForge includes BeatDock-style music playback on the same Discord bot accoun
 | `/music volume` | `$music volume 60` | Set music volume from 1 to 100. |
 | `/filter`, `/nowplaying`, `/lyrics` | `$filter`, `$nowplaying`, `$lyrics` | Audio effects and EQ presets, track controls, and LRCLIB lyrics. |
 | `/invite`, `/music about` | `$invite`, `$music about` | Invite with voice permissions and check Lavalink status. |
+
+Join a voice channel and attach a FLAC, MP3, WAV, Ogg or other supported audio file to `$play`, or use the `file` option in `/play`. You can also reply to the upload, send `$play` immediately after it, or paste a Discord attachment link or a message link from the same server. Both you and the bot need access to the message history. If a temporary file link expires, use the message link to get a fresh one.
+
+The bundled private Lavalink node enables its HTTP source for Discord audio. If upgrading, recreate Lavalink to reload `docker/music/application.yml`, then run `$sync` to register the new slash option. For external nodes, enable the HTTP source only on a trusted private node. Attachment playback is disabled when public node discovery is enabled.
 
 Music playback supports YouTube and YouTube Music, SoundCloud, Bandcamp, Twitch, Vimeo, and optional Spotify via the Lavalink plugins. Role restrictions, idle disconnects, autoplay, default volume, and playback response language are configurable in `config.example.py`. Search, queue, filter, and track messages offer Discord controls with the same voice-channel and role checks as commands.
 
