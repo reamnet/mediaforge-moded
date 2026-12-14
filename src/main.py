@@ -54,7 +54,7 @@ from cog.status import StatusCog
 from cog.bgpot import BgPot
 from cog.heartbeat import Heartbeat
 
-from commands.caption import Caption
+from commands.caption import Caption, GroupedCaption
 from commands.conversion import Conversion
 from commands.debug import Debug
 from commands.image import Image
@@ -63,12 +63,6 @@ from commands.music import Music, MusicSettings
 from commands.other import Other
 
 docker = os.environ.get('AM_I_IN_A_DOCKER_CONTAINER', False)
-if not hasattr(config, "bot_token") or config.bot_token == "EXAMPLE_TOKEN":
-    sys.exit("The bot token could not be found or hasn't been properly set. Be sure to follow the self-hosting "
-             f"guide on GitHub. {REPOSITORY_URL}#to-self-host-natively")
-
-# make copy of .reply() function
-discord.Message.orig_reply = discord.Message.reply
 
 
 async def safe_reply(self: discord.Message, *args, **kwargs) -> discord.Message:
@@ -95,10 +89,6 @@ async def safe_reply(self: discord.Message, *args, **kwargs) -> discord.Message:
             content = author
         return await self.channel.send(content, **kwargs, allowed_mentions=discord.AllowedMentions(
             everyone=False, users=True, roles=False, replied_user=True))
-
-
-# override .reply()
-discord.Message.reply = safe_reply
 
 
 def downloadttsvoices():
@@ -164,8 +154,11 @@ class MyBot(commands.AutoShardedBot):
         try:
             await super().close()
         finally:
-            if self.media_host is not None:
-                await self.media_host.close()
+            try:
+                if self.media_host is not None:
+                    await self.media_host.close()
+            finally:
+                await core.database.close_database()
 
     async def setup_hook(self):
         logger.debug(f"initializing cogs")
@@ -176,20 +169,28 @@ class MyBot(commands.AutoShardedBot):
             await self.add_cog(DiscordListsPost(self))
         else:
             logger.debug("no bot list data found")
+        music_settings = MusicSettings.from_config()
+        media = Media(self)
+        debug = Debug(self)
+        if music_settings:
+            # Reserve the music commands' names without changing standalone aliases.
+            media.random.aliases = [name for name in media.random.aliases if name != "shuffle"]
+            debug.shutdown.aliases = [name for name in debug.shutdown.aliases if name != "stop"]
+        # Group caption slash commands to stay within Discord's 100 global command limit.
         await asyncio.gather(
-            self.add_cog(Caption(self)),
-            self.add_cog(Media(self)),
+            self.add_cog(GroupedCaption(self) if music_settings else Caption(self)),
+            self.add_cog(media),
             self.add_cog(Conversion(self)),
             self.add_cog(Image(self)),
             self.add_cog(Other(self)),
-            self.add_cog(Debug(self)),
+            self.add_cog(debug),
             self.add_cog(StatusCog(self)),
             self.add_cog(ErrorHandlerCog(self)),
             self.add_cog(CommandChecksCog(self)),
             self.add_cog(BotEventsCog(self)),
             self.add_cog(BgPot(self)),
         )
-        if music_settings := MusicSettings.from_config():
+        if music_settings:
             await self.add_cog(Music(self, music_settings))
         if getattr(config, "heartbeaturl", None):
             await self.add_cog(Heartbeat(self))
@@ -198,6 +199,11 @@ class MyBot(commands.AutoShardedBot):
 
 
 if __name__ == "__main__":
+    if not getattr(config, "bot_token", None) or config.bot_token == "EXAMPLE_TOKEN":
+        sys.exit("The bot token could not be found or hasn't been properly set. Be sure to follow the self-hosting "
+                 f"guide on GitHub. {REPOSITORY_URL}#to-self-host-natively")
+    discord.Message.orig_reply = discord.Message.reply
+    discord.Message.reply = safe_reply
     logger.log(25, "Hello World!")
     logger.info(f"discord.py {discord.__version__}")
     if hasattr(config, "shard_count") and config.shard_count is not None:
@@ -224,5 +230,3 @@ if __name__ == "__main__":
     #     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
     # run bot
     bot.run(config.bot_token, log_handler=None)
-    # close db
-    asyncio.run(core.database.close_database())

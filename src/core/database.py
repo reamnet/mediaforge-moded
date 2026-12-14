@@ -3,7 +3,7 @@ import aiosqlite
 import config
 from core.clogs import logger
 
-db: aiosqlite.Connection
+db: aiosqlite.Connection | None = None
 
 
 async def init_database():
@@ -13,5 +13,9 @@ async def init_database():
 
 
 async def close_database():
+    global db
+    if db is None:
+        return
     logger.debug("database disconnecting")
     await db.close()
+    db = None

@@ -10,10 +10,24 @@ services:
         condition: service_healthy
     environment:
       AUTOMODE: "ON"
+      MEDIAFORGE_READY_FILE: /dev/shm/mediaforge-ready
       MUSIC_LAVALINK_URL: "${MUSIC_LAVALINK_URL:-http://lavalink:2333}"
       MUSIC_LAVALINK_PASSWORD: "${MUSIC_LAVALINK_PASSWORD:?Set MUSIC_LAVALINK_PASSWORD in .env.music}"
       MUSIC_BGUTIL_URL: "${MUSIC_BGUTIL_URL-http://bgutil-provider:4416}"
       SPOTIFY_ENABLED: "${SPOTIFY_ENABLED:-false}"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import os, time
+          path = os.environ["MEDIAFORGE_READY_FILE"]
+          raise SystemExit(0 if os.path.isfile(path) and time.time() - os.path.getmtime(path) < 45 else 1)
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
     volumes:
       - type: bind
         source: ./config.py

@@ -1,4 +1,6 @@
 import datetime
+import os
+from pathlib import Path
 
 import discord
 from discord.ext import commands, tasks
@@ -10,9 +12,22 @@ class StatusCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.changestatus.start()
+        if ready_file := os.getenv("MEDIAFORGE_READY_FILE"):
+            self.ready_file = Path(ready_file)
+            self.update_readiness.start()
 
     def cog_unload(self):
         self.changestatus.cancel()
+        self.update_readiness.cancel()
+
+    @tasks.loop(seconds=15)
+    async def update_readiness(self):
+        # is_ready() can stay true while a shard is reconnecting.
+        shards = self.bot.shards
+        if self.bot.is_ready() and shards and all(not shard.is_closed() for shard in shards.values()):
+            self.ready_file.touch()
+        else:
+            self.ready_file.unlink(missing_ok=True)
 
     @tasks.loop(seconds=60)
     async def changestatus(self):

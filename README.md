@@ -16,10 +16,17 @@ Enter your bot token at the hidden prompt. The installer creates private `config
 
 Run `python3 install.py` again in an existing checkout to reuse its settings. New installs keep the database and yt-dlp versions in the Compose state volume. If you already use a database, keep your existing path and mount or migrate it before switching. Set `media_host_url` in `config.py` and [configure a reverse proxy](#oversized-downloads-behind-a-reverse-proxy) to share large files.
 
-Check the logs for `Logged in as`, then run `$sync` as the bot owner to register slash commands.
+Check the logs for `Logged in as`, then run `$sync` as the bot owner to register slash commands. The MediaForge container reports `healthy` once the bot is ready and all Discord shards are connected. If it stays `unhealthy`, check the logs for login or startup errors.
 
 ```sh
 docker compose --env-file .env.music --env-file .music-versions.env -f compose.music.yaml logs -f mediaforge
+```
+
+If an older music installation logs `CommandLimitReached` or an alias conflict for `stop` or `shuffle`, update the checkout and recreate the bot from source. Run these commands from the checkout, then use `$sync` once the bot is online.
+
+```sh
+git pull --ff-only
+docker compose --env-file .env.music --env-file .music-versions.env -f compose.music.yaml up -d --build --no-deps mediaforge
 ```
 
 **Update schedule** — yt-dlp checks at bot startup and every 24 hours. Bundled Lavalink, the YouTube and LavaSrc plugins, and the token provider check at host boot and every seven days. See [music updates](#boot-and-weekly-dependency-updates) for other hosts and opt-outs.
@@ -327,6 +334,8 @@ MediaForge includes BeatDock-style music playback on the same Discord bot accoun
 Music playback supports YouTube and YouTube Music, SoundCloud, Bandcamp, Twitch, Vimeo, and optional Spotify via the Lavalink plugins. Role restrictions, idle disconnects, autoplay, default volume, and playback response language are configurable in `config.example.py`. Search, queue, filter, and track messages offer Discord controls with the same voice-channel and role checks as commands.
 
 ### Bundled Docker node
+
+With music enabled, Discord's 100-command limit requires grouping the caption slash commands under `/captions`, for example `/captions meme`. Prefix commands such as `$meme` and `$caption` still work. `$stop` and `$shuffle` control playback. Use `$shutdown` for owner shutdown and `$random` to shuffle video frames.
 
 Run `python3 install.py` from the checkout as described in the [quick install](#quick-install-with-music-and-automatic-updates). For unattended setup, supply `MEDIAFORGE_DISCORD_TOKEN` through your secret manager when creating a new config. Existing configuration files take precedence. The installer uses the private Compose network for Lavalink and its YouTube token provider. It publishes the media HTTP port on loopback.
 

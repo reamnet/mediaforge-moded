@@ -233,3 +233,7 @@ class Caption(commands.Cog, name="Captioning"):
             caption.append("")
         await process(ctx, processing.ffmpeg.caption.freezemotivateaudio, [[VIDEO, GIF], [AUDIO]], *caption,
                       slashfiles=[video, audio])
+
+
+class GroupedCaption(Caption, commands.GroupCog, name="Captioning", group_name="captions"):
+    """Caption media in different styles."""

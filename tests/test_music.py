@@ -5,6 +5,8 @@ import os
 import unittest
 from collections import deque
 from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -13,8 +15,11 @@ from aiohttp import web
 from discord.ext import commands
 
 from test_media_delivery import config  # Load the example configuration.
+from cog.status import StatusCog
 from commands.music import Music, MusicSettings, PlayOptions
+from core import database
 from core.music import LavalinkVoice, MusicError, MusicService, Player, Track
+from main import MyBot
 
 
 def settings():
@@ -28,6 +33,62 @@ def track(name):
 
 
 class MusicTests(unittest.IsolatedAsyncioTestCase):
+    async def test_compose_readiness_tracks_discord_connection(self):
+        with TemporaryDirectory() as directory:
+            marker = Path(directory) / "ready"
+            shard = SimpleNamespace(is_closed=lambda: False)
+            bot = SimpleNamespace(is_ready=lambda: False, shards={0: shard})
+            with patch.dict(os.environ, MEDIAFORGE_READY_FILE=str(marker)):
+                cog = StatusCog(bot)
+            try:
+                await cog.update_readiness()
+                self.assertFalse(marker.exists())
+                bot.is_ready = lambda: True
+                await cog.update_readiness()
+                self.assertTrue(marker.exists())
+                shard.is_closed = lambda: True
+                await cog.update_readiness()
+                self.assertFalse(marker.exists())
+            finally:
+                cog.cog_unload()
+
+    async def test_full_startup_with_and_without_compose_music(self):
+        for enabled in (True, False):
+            environment = {"MUSIC_LAVALINK_URL": "http://lavalink:2333" if enabled else "",
+                           "MUSIC_LAVALINK_PASSWORD": "test-password",
+                           "MUSIC_BGUTIL_URL": "http://bgutil-provider:4416" if enabled else ""}
+            with self.subTest(music=enabled), patch.dict(os.environ, environment), \
+                    patch.object(config, "db_filename", ":memory:"), patch.object(config, "ytdlp_auto_update", False):
+                async with MyBot(command_prefix="$", help_command=None, case_insensitive=True,
+                                 intents=discord.Intents.default()) as bot:
+                    await bot.setup_hook()
+                    slash = bot.tree.get_commands(type=discord.AppCommandType.chat_input)
+                    self.assertLessEqual(len(slash), 100)
+                    for command in slash:
+                        self.assertLessEqual(len(command.to_dict(bot.tree).get("options", [])), 25)
+                    self.assertIsNotNone(bot.tree.get_command("gif"))
+                    self.assertIsNotNone(bot.get_command("caption"))
+                    if enabled:
+                        self.assertIsNotNone(bot.tree.get_command("captions").get_command("caption"))
+                        for name in ("play", "stop", "shuffle"):
+                            self.assertIsInstance(bot.get_command(name).cog, Music)
+                            self.assertIsNotNone(bot.tree.get_command(name))
+                        self.assertIsNotNone(bot.get_command("shutdown"))
+                        self.assertIsNotNone(bot.get_command("random"))
+                    else:
+                        self.assertIsNotNone(bot.tree.get_command("caption"))
+                        self.assertIs(bot.get_command("stop"), bot.get_command("shutdown"))
+                        self.assertIs(bot.get_command("shuffle"), bot.get_command("random"))
+                self.assertIsNone(database.db)
+
+    async def test_startup_failure_closes_database(self):
+        with patch.object(config, "db_filename", ":memory:"), \
+                patch.object(MusicSettings, "from_config", side_effect=ValueError("bad configuration")):
+            with self.assertRaisesRegex(ValueError, "bad configuration"):
+                async with MyBot(command_prefix="$", intents=discord.Intents.default()) as bot:
+                    await bot.setup_hook()
+            self.assertIsNone(database.db)
+
     async def test_hybrid_registration_and_legacy_media_names(self):
         async with commands.Bot(command_prefix="$", intents=discord.Intents.default(), help_command=None) as bot:
             await bot.add_cog(Music(bot, settings()))
