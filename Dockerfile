@@ -26,7 +26,7 @@ RUN apt-get --no-install-recommends install -y  \
     # build deps
   autoconf automake build-essential cmake git-core libass-dev libfreetype6-dev libgnutls28-dev libmp3lame-dev libsdl2-dev libtool libva-dev libvdpau-dev libvorbis-dev libxcb1-dev libxcb-shm0-dev libxcb-xfixes0-dev meson ninja-build pkg-config texinfo wget yasm zlib1g-dev \
     # build deps "for ubuntu 20.04"
-  libunistring-dev libaom-dev libdav1d-dev \
+    libunistring-dev libaom-dev libdav1d-dev libva-dev va-driver-all \
     # deps not listed in the build guide grrr \
   libsvtav1enc-dev \
     # optional deps

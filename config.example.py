@@ -24,6 +24,9 @@ max_size = 2000
 # maximum size, in bytes, to download. see https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Content-Length
 max_file_size = 2_048_000_000  # 2,048 MB
 video_workers = 2  # combined GIF, metadata, and downloader jobs
+ffmpeg_threads = 6  # CPU thread budget per GIF conversion (1-16)
+gif_workers = 6  # parallel sections per GIF (1-16), capped by ffmpeg_threads and clip length
+gif_max_source_pixels = 8_847_360  # 4096 x 2160
 video_job_timeout = 300  # overall video job time limit, in seconds
 video_allowed_guild_ids = []  # empty permits any guild or DM
 video_legacy_prefixes = False  # enable additional ! and ? commands. !gif and $gif always work

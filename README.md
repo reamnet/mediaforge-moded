@@ -280,6 +280,14 @@ Send `!gif` or `$gif` with a video attachment, paste a link after the command, o
 
 Quality defaults to `medium` for both prefixes and the right-click action. Choose `low`, `medium`, `high`, or `original`. For example, use `!gif high` after a video or `$gif https://example.com/clip.mp4 original start=4 duration=3` for a three-second clip. Existing frame and FPS limits apply. With `media_host_url` configured, GIFs above the attachment limit (20 MiB by default, or Discord's lower limit) get a hosted download link.
 
+### Parallel GIF conversion
+
+All GIF encoding uses the parallel converter adapted from [Discord-Video2Gif-Bot v1.4.1](https://github.com/reamnet/Discord-Video2Gif-Bot/tree/5a27910) with its [imported MIT notice](src/processing/ffmpeg/LICENSE.video2gif). FFmpeg prepares a shared palette and counts frames, then up to six processes encode sections. MediaForge joins the compressed frames and preserves their delays. It uses fewer processes for short clips and retries with one encoder if the sections cannot be joined safely.
+
+The defaults apply to existing installs. In `config.py`, `gif_workers = 6` controls sections per GIF and `ffmpeg_threads = 6` sets the thread budget split between those workers. Both accept 1–16. Each worker gets at least 12 frames when splitting a clip. Set `gif_workers = 1` for single-process encoding. `gif_max_source_pixels` defaults to 8,847,360 (4096 × 2160). Allow temporary disk space for the sections and final GIF at the same time.
+
+Parallel GIF encoding runs on the CPU. FFmpeg also tries hardware decoding automatically when a supported device is available. For VA-API in Docker on Linux, check for `/dev/dri/renderD128` on the host and uncomment the `devices` lines in `compose.music.yaml` before recreating MediaForge. CPU-only hosts need no changes.
+
 Downloads and metadata lookup take an explicit URL or use the invoking message, its same-channel reply, or the immediately preceding message. Message lookup requires Read Message History. Video downloads are normalized to H.264/AAC MP4 and can use a hosted video player with a poster, a download link, and Discord preview metadata. All new player, media, and poster routes live under `/media/`. The existing Nginx location handles them. For a Discord embed, the configured HTTPS origin must be accessible to Discord and the bot needs Embed Links.
 
 ### Video limits, archival, and updates

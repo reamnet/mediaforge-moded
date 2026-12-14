@@ -1,5 +1,6 @@
 import asyncio
 import inspect
+import os
 import typing
 from time import monotonic
 from urllib.parse import urlparse
@@ -171,7 +172,8 @@ async def process(ctx: commands.Context, func: callable, inputs: list, *args,
                         content = ""
                         if report_clip:
                             length = await processing.ffmpeg.ffprobe.get_duration(result)
-                            content = f"Clip: {length:.2f}s · Processed in: {monotonic() - started:.2f}s"
+                            size_mb = os.path.getsize(result) / 1_000_000
+                            content = f"{size_mb:.2f} MB · Clip: {length:.2f}s · Processed in: {monotonic() - started:.2f}s"
                         await send_media(ctx, result, content=content, message=msg if ctx.interaction else None,
                                          filename=name, spoiler=spoiler,
                                          host_on_missing_permission=host_on_missing_permission)

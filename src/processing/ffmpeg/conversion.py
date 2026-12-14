@@ -1,8 +1,8 @@
-import math
+from pathlib import Path
 
 from config import temp_vipscodec
-from processing.ffmpeg.ffprobe import va_codecs, get_acodec, get_vcodec, get_frame_rate, get_duration
-from processing.common import NonBugError
+from processing.ffmpeg.ffprobe import va_codecs, get_acodec, get_vcodec
+from processing.ffmpeg.parallel_gif import GifSettings, convert
 from processing.mediatype import VIDEO, AUDIO, IMAGE, GIF
 from processing.run_command import run_command
 from utils.tempfiles import reserve_tempfile
@@ -11,37 +11,7 @@ from utils.tempfiles import reserve_tempfile
 async def videotogif(video):
     if (await get_vcodec(video))["codec_name"] == "gif":
         return video
-    outname = reserve_tempfile("gif")
-    fps = await get_frame_rate(video)
-    lc = await video.gif_loop_count()
-    await run_command("ffmpeg", "-i", video,
-                      # prevent partial frames, makes filesize worse but fixes issues with transparency
-                      "-gifflags", "-transdiff",
-                      "-loop", str(lc),
-                      "-vf",
-                      # cap fps because gifs are wackyyyyyy
-                      # TODO: https://superuser.com/q/1854904/1001487
-                      f"{'fps=fps=50,' if fps > 50 else ''}"
-                      "split[s0][s1];"
-                      "[s0]"
-                      # "What happens is that the color values are rounded to the nearest value that has a remainder of 4 when divided by 8."
-                      # https://glq.pages.dev/posts/high_quality_gifs/
-                      # this is only in the image preview, the effect goes away when downloaded, but thats where most of these are viewed from
-                      # there's still 32^3 (32768) possible colors with this crushing, so a constant palette isnt viable
-                      # code directly taken from lilliput, fast and accurate, and only decimated to feed to palettegen
-                      # https://github.com/discord/lilliput/blob/e1547514bd5f32800c612e5564b18a60f046b1af/giflib.cpp#L848
-                      "geq=r='bitor(bitand(r(X,Y), 248), 4)':g='bitor(bitand(g(X,Y), 248), 4)':b='bitor(bitand(b(X,Y), 248), 4)',"
-                      # make and use nice palette
-                      # from what i can tell, discord does preserve multi frame palettes
-                      "palettegen=reserve_transparent=1:stats_mode=single"
-                      "[p];"
-                      # for some god forsaken reason, discord destroys any dither that isn't bayer
-                      "[s1][p]paletteuse=dither=bayer:bayer_scale=3:new=1",
-                      # i fucking hate gifs so much man
-                      "-fps_mode", "vfr",
-                      outname)
-    # outname.glc = lc
-    return outname
+    return await video_clip_to_gif(video, "standard", 0, None, loop=await video.gif_loop_count())
 
 
 async def video_reencode(
@@ -191,27 +161,10 @@ async def discord_mp4(video, codec):
     return output
 
 
-async def video_clip_to_gif(video, quality, start, duration):
-    """Convert with an explicit palette, frame-rate cap, and bounding box."""
-    if not math.isfinite(start) or start < 0 or (
-            duration is not None and (not math.isfinite(duration) or duration <= 0)):
-        raise NonBugError("Use a non-negative start and a positive duration.")
-    length = await get_duration(video)
-    if start >= length:
-        raise NonBugError("The start time is past the end of the available video.")
-
-    presets = {"low": (480, 10, 96), "medium": (720, 15, 128), "high": (1080, 24, 256)}
-    filters = []
-    colors = 256
-    if quality in presets:
-        size, max_fps, colors = presets[quality]
-        fps = min(max_fps, await get_frame_rate(video))
-        filters.extend([f"fps={fps}", f"scale='min({size},iw)':'min({size},ih)':force_original_aspect_ratio=decrease"])
-    filters.extend(["split[a][b]", f"[a]palettegen=max_colors={colors}[p]", "[b][p]paletteuse"])
-    graph = ",".join(filters[:-2]) + ";" + ";".join(filters[-2:])
+async def video_clip_to_gif(video, quality, start, duration, *, loop=0):
+    """Encode a GIF in the current MediaForge temp file session."""
     output = reserve_tempfile("gif")
-    timing = ["-t", str(duration)] if duration is not None else []
-    await run_command("ffmpeg", "-filter_complex_threads", "1", "-ss", str(start), *timing,
-                      "-i", video, "-filter_complex", graph, "-an", "-fps_mode", "vfr", output)
+    await convert(Path(video), Path(output), quality, start, duration, GifSettings.from_config(loop))
     output.lock_codec = True
+    output.glc = loop
     return output

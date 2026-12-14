@@ -1,3 +1,4 @@
+import asyncio
 import importlib.util
 import json
 import os
@@ -25,6 +26,7 @@ spec.loader.exec_module(config)
 from commands.conversion import Conversion
 from core.delivery import prepare_media, send_media
 from core.media_host import MediaHost
+from core.process import process
 from processing.common import NonBugError
 from processing.mediatype import VIDEO
 from utils.common import prefix_function
@@ -187,6 +189,21 @@ class MediaDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.ctx.reply.side_effect = [discord.Forbidden(response, {"code": 50013}), None]
         await send_media(self.ctx, self.source, host_on_missing_permission=True)
         self.assertIn("https://media.example.com/media/", self.ctx.reply.call_args.args[0])
+
+    async def test_gif_reports_delivered_size_for_attachments_and_links(self):
+        final = self.root / "final.gif"
+        final.write_bytes(bytes(1_230_000))
+        for hosted in (False, True):
+            with self.subTest(hosted=hosted), patch("config.file_upload_limit", 1 if hosted else 2_000_000), \
+                    patch("processing.ffmpeg.conversion.allreencode", return_value=self.source), \
+                    patch("core.process.prepare_media", return_value=str(final)), \
+                    patch("processing.ffmpeg.ffprobe.get_duration", return_value=3.5):
+                # Each Discord command has its own task-local temp file session.
+                await asyncio.create_task(process(self.ctx, AsyncMock(return_value=self.source), [], report_clip=True))
+                content = self.ctx.reply.await_args.args[0]
+                self.assertIn("1.23 MB · Clip: 3.50s · Processed in:", content)
+                self.assertEqual("Download hosted media" in content, hosted)
+                self.assertEqual("file" in self.ctx.reply.await_args.kwargs, not hosted)
 
     async def test_unrelated_discord_failure_is_not_retried(self):
         http = SimpleNamespace(status=403, reason="Forbidden")

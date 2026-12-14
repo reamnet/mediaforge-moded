@@ -5,6 +5,9 @@ services:
     build: .
     restart: unless-stopped
     init: true
+    # Optional VA-API decoding on Linux hosts with this render device.
+    # devices:
+    #   - /dev/dri/renderD128:/dev/dri/renderD128
     depends_on:
       lavalink:
         condition: service_healthy
